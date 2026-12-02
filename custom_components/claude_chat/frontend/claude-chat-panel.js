@@ -314,7 +314,7 @@ const STYLES = `
     gap: 6px;
   }
   .pending-card p { margin: 0 0 12px; font-size: 13px; }
-  .pending-card .diff {
+  .diff {
     background: var(--code-editor-background-color, #1e1e1e);
     color: #d4d4d4;
     padding: 12px;
@@ -326,10 +326,10 @@ const STYLES = `
     margin-bottom: 12px;
     white-space: pre;
   }
-  .pending-card .diff .add { color: #4ec9b0; }
-  .pending-card .diff .del { color: #f48771; }
-  .pending-card .diff .hunk { color: #569cd6; }
-  .pending-card .service-payload {
+  .diff .add { color: #4ec9b0; }
+  .diff .del { color: #f48771; }
+  .diff .hunk { color: #569cd6; }
+  .service-payload {
     background: var(--code-editor-background-color, #1e1e1e);
     color: #d4d4d4;
     padding: 10px;
@@ -346,7 +346,7 @@ const STYLES = `
     touch-action: manipulation;
     min-height: 40px; /* easier mobile tap target */
   }
-  .pending-card .reject {
+  .pending-card .reject, .review-footer .reject {
     background: transparent;
     color: var(--primary-text-color);
     border: 1px solid var(--divider-color);
@@ -368,6 +368,19 @@ const STYLES = `
     font-style: italic;
     margin-top: 4px;
   }
+  /* Inline cards: cap the body so long diffs don't swamp the chat; the full
+     change is in the review side panel. */
+  .messages .change-body { position: relative; max-height: 200px; overflow: hidden; margin-bottom: 12px; }
+  .messages .change-body > * { margin-bottom: 0; }
+  .messages .change-body .diff { max-height: none; }
+  .messages .change-body.clipped::after {
+    content: ""; position: absolute; inset: auto 0 0 0; height: 56px; pointer-events: none;
+    background: linear-gradient(transparent, var(--fade-bg, var(--card-background-color)));
+  }
+  .messages .change-body.clipped.openable { cursor: pointer; }
+  .pending-card .actions { flex-wrap: wrap; }
+  .pending-card .review-link { margin-left: auto; white-space: nowrap; }
+  .pending-card.accepted, .pending-card.rejected, .pending-card.reverted { --fade-bg: var(--secondary-background-color); }
   .pending-card.accepted {
     border-color: var(--success-color, #4caf50);
     background: var(--secondary-background-color);
@@ -446,20 +459,44 @@ const STYLES = `
     background: var(--card-background-color); border: 1px solid var(--divider-color);
   }
   .tray-quick .ok { color: #2e7d32; } .tray-quick .no { color: #c62828; }
-  .tray-sheet {
-    position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 5;
-    max-height: min(420px, 55vh); overflow-y: auto;
-    background: var(--card-background-color); border: 1px solid var(--divider-color);
-    border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.25);
+
+  /* ===== Review side panel =====
+     Desktop: a third column next to the chat (the chat shrinks, nothing is
+     covered). Phone: a full-screen page over the chat with a back arrow. */
+  .review { display: none; }
+  :host([data-review]) .review { display: flex; }
+  :host(:not([narrow])) .review {
+    flex: 0 0 480px; max-width: 45%;
+    border-left: 1px solid var(--divider-color); background: var(--card-background-color);
   }
-  .tray-sheet .pending-card { margin: 0; border: 0; box-shadow: none; }
-  /* Keep Apply / Reject in view however long the diff is. */
-  .tray-sheet .pending-card .actions {
-    position: sticky; bottom: 0; padding: 10px 0 2px; margin-top: 8px;
+  :host([narrow][data-review]) .list-page,
+  :host([narrow][data-review]) .main { display: none; }
+  /* Not enough room for list + chat + review: the chat list steps aside
+     while the review is open, so the chat keeps a usable width. */
+  :host { container-type: inline-size; }
+  @container (max-width: 1220px) {
+    :host(:not([narrow])[data-review]) .list-page { display: none; }
+  }
+  :host(:not([narrow])) #review-back,
+  :host([narrow]) #review-close { display: none; }
+  .review-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+  .review-body p { margin: 0 0 12px; font-size: 14px; }
+  .review-body .diff { max-height: none; }
+  .review-footer {
+    flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 10px 16px; border-top: 1px solid var(--divider-color);
     background: var(--card-background-color);
   }
-  .tray-close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; color: var(--secondary-text-color); cursor: pointer; font-size: 16px; }
-  .tray-jump { margin-left: auto; }
+  .review-footer button.primary, .review-footer .reject {
+    min-height: 40px; padding: 8px 16px; touch-action: manipulation;
+  }
+  .review-pager { margin-left: auto; display: flex; align-items: center; gap: 2px; font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; }
+  .review-pager button {
+    width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; padding: 0;
+    color: var(--primary-text-color); cursor: pointer; font-size: 20px; line-height: 1;
+  }
+  .review-pager button:hover:not(:disabled) { background: rgba(127,127,127,0.15); }
+  .review-pager button:disabled { opacity: .35; cursor: default; }
   .pending-card.flash { animation: card-flash 1.2s; }
   @keyframes card-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--primary-color); } 100% { box-shadow: none; } }
   @media (prefers-reduced-motion: reduce) { .pending-card.flash { animation: none; } }
@@ -634,6 +671,16 @@ class ClaudeChatPanel extends HTMLElement {
     this._streamSessionId = null;
     this._editingLast = false;
     try { this._effort = localStorage.getItem(EFFORT_STORAGE_KEY) || ""; } catch (_) { this._effort = ""; }
+    // Change shown in the review side panel (null = closed) and its index in
+    // the open-changes list, so after Apply/Reject the next one moves up.
+    this._reviewId = null;
+    this._reviewIndex = 0;
+    // Bumped per stream subscription; events from older ones are dropped.
+    this._streamToken = 0;
+    this._sending = false;
+    this._onKeydown = (e) => {
+      if (e.key === "Escape" && this._reviewId && !e.defaultPrevented) this._closeReview();
+    };
   }
 
   set hass(value) {
@@ -674,6 +721,7 @@ class ClaudeChatPanel extends HTMLElement {
   set panel(_v) {}
 
   connectedCallback() {
+    window.addEventListener("keydown", this._onKeydown);
     if (!this.shadowRoot.firstChild) {
       this._render();
     } else {
@@ -681,6 +729,10 @@ class ClaudeChatPanel extends HTMLElement {
       // container to the top, so jump back to the newest message.
       this._scrollToBottom();
     }
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("keydown", this._onKeydown);
   }
 
   // --- API helpers ---------------------------------------------------------
@@ -778,6 +830,7 @@ class ClaudeChatPanel extends HTMLElement {
     // on server-side; we re-attach when the chat is opened again).
     if (this._isStreaming && this._streamSessionId !== id) this._finishStreaming();
     this._editingLast = false;
+    if (id !== this._activeSessionId) this._reviewId = null;
     this._activeSessionId = id;
     const res = await this._send("claude_chat/get_session", { session_id: id });
     this._activeSession = res;
@@ -804,10 +857,9 @@ class ClaudeChatPanel extends HTMLElement {
     this._appendTypingIndicator();
     let gotEvent = false;
     try {
-      this._unsubStream = await this._hass.connection.subscribeMessage(
-        (event) => { gotEvent = true; this._onStreamEvent(event); },
+      await this._subscribeStream(
         { type: "claude_chat/subscribe_stream", session_id: sessionId },
-        { resubscribe: false }
+        () => { gotEvent = true; },
       );
     } catch (err) {
       this._finishStreaming();
@@ -872,8 +924,19 @@ class ClaudeChatPanel extends HTMLElement {
     const text = retry ? "" : (textOverride ?? textarea.value).trim();
     const hasAttachments = this._attachments.length > 0;
     const replaceLast = retry || this._editingLast;
-    if ((!text && !hasAttachments && !retry) || this._isStreaming) return;
-    if (!this._activeSessionId) await this._createSession();
+    // The guard must hold across the create_session await below: a second
+    // Enter during it (phone double-Enter) otherwise sent the message twice,
+    // and the second send cancelled the first stream server-side.
+    if ((!text && !hasAttachments && !retry) || this._isStreaming || this._sending) return;
+    this._sending = true;
+    try {
+      if (!this._activeSessionId) await this._createSession();
+    } catch (err) {
+      this._showError("Could not start the chat: " + err.message);
+      return;
+    } finally {
+      this._sending = false;
+    }
 
     // Retry / edit: drop the last user message and everything after it
     // locally too, so the optimistic render matches what the server does.
@@ -925,8 +988,7 @@ class ClaudeChatPanel extends HTMLElement {
     this._appendTypingIndicator();
 
     try {
-      this._unsubStream = await this._hass.connection.subscribeMessage(
-        (event) => this._onStreamEvent(event),
+      await this._subscribeStream(
         {
           type: "claude_chat/send_message",
           session_id: this._activeSessionId,
@@ -936,12 +998,6 @@ class ClaudeChatPanel extends HTMLElement {
           ...(this._activeEffort() ? { effort: this._activeEffort() } : {}),
           ...(replaceLast ? { replace_last: true } : {}),
         },
-        // CRITICAL: without this, home-assistant-js-websocket re-sends the
-        // whole command on every reconnect (default resubscribe:true) — and
-        // a stream interrupted by a disconnect never gets its `done`, so its
-        // subscription stays registered and replays the message on EVERY
-        // future reconnect. That duplicated user messages and re-ran Claude.
-        { resubscribe: false }
       );
     } catch (err) {
       this._showError("Send failed: " + err.message);
@@ -1020,7 +1076,38 @@ class ClaudeChatPanel extends HTMLElement {
     }
   }
 
+  // Exactly one stream subscription at a time: an older one is dropped, and
+  // events from a subscription that is no longer current are ignored.
+  async _subscribeStream(message, onEvent) {
+    if (this._unsubStream) {
+      this._unsubscribeQuietly();
+      this._unsubStream = null;
+    }
+    const token = ++this._streamToken;
+    const unsub = await this._hass.connection.subscribeMessage(
+      (event) => {
+        if (token !== this._streamToken) return;
+        onEvent?.(event);
+        this._onStreamEvent(event);
+      },
+      message,
+      // CRITICAL: without this, home-assistant-js-websocket re-sends the
+      // whole command on every reconnect (default resubscribe:true) — and
+      // a stream interrupted by a disconnect never gets its `done`, so its
+      // subscription stays registered and replays the message on EVERY
+      // future reconnect. That duplicated user messages and re-ran Claude.
+      { resubscribe: false }
+    );
+    if (token === this._streamToken) {
+      this._unsubStream = unsub;
+    } else {
+      // Finished or replaced while subscribing.
+      Promise.resolve().then(unsub).catch(() => {});
+    }
+  }
+
   _finishStreaming() {
+    this._streamToken++;
     this._isStreaming = false;
     this._streamSessionId = null;
     this._streamingMessageEl = null;
@@ -1185,11 +1272,27 @@ class ClaudeChatPanel extends HTMLElement {
           <input type="file" id="file-picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple style="display:none">
         </div>
       </section>
+      <section class="page review" id="review" aria-label="Review change">
+        <div class="toolbar">
+          <button class="icon-btn" id="review-back" aria-label="Back" title="Back">
+            <svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
+          </button>
+          <div class="toolbar-title two-line" id="review-title"></div>
+          <button class="icon-btn" id="review-close" aria-label="Close" title="Close">
+            <svg viewBox="0 0 24 24"><path d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/></svg>
+          </button>
+        </div>
+        <div class="review-body" id="review-body"></div>
+        <div class="review-footer" id="review-footer"></div>
+      </section>
     `;
     this.shadowRoot.querySelector("#new-chat").addEventListener("click", () =>
       this._navigate("/new")
     );
     this.shadowRoot.querySelector("#back").addEventListener("click", () => this._goBack());
+    for (const id of ["#review-back", "#review-close"]) {
+      this.shadowRoot.querySelector(id).addEventListener("click", () => this._closeReview());
+    }
     const menuBtn = this.shadowRoot.querySelector("#chat-menu-btn");
     menuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1371,6 +1474,7 @@ class ClaudeChatPanel extends HTMLElement {
   async _applyRoute() {
     if (!this._hass || !this.shadowRoot.firstChild) return;
     const id = this._routeSessionId();
+    if (id !== this._activeSessionId && this._reviewId) this._closeReview();
     if (!id) {
       this._view = "list";
       this._applyView();
@@ -1858,8 +1962,8 @@ class ClaudeChatPanel extends HTMLElement {
     const tray = this.shadowRoot.querySelector("#pending-tray");
     if (!tray) return;
     const open = this._openPendingChanges();
-    if (!open.some((c) => c.id === this._traySelected)) this._traySelected = null;
     tray.innerHTML = "";
+    this._renderReview(open);
     if (open.length === 0) return;
 
     const head = document.createElement("div");
@@ -1871,28 +1975,8 @@ class ClaudeChatPanel extends HTMLElement {
     head.querySelector(".apply-all").addEventListener("click", () => this._approveAll(open));
     head.querySelector(".tray-toggle").addEventListener("click", () => {
       this._trayCollapsed = !this._trayCollapsed;
-      this._traySelected = null;
       this._renderPendingTray();
     });
-
-    const sel = open.find((c) => c.id === this._traySelected);
-    if (sel) {
-      const sheet = document.createElement("div");
-      sheet.className = "tray-sheet";
-      const close = document.createElement("button");
-      close.className = "tray-close";
-      close.setAttribute("aria-label", "Close preview");
-      close.textContent = "✕";
-      close.addEventListener("click", () => { this._traySelected = null; this._renderPendingTray(); });
-      sheet.appendChild(close);
-      this._renderPendingChange(sheet, { ...sel, _superseded: false });
-      const jump = document.createElement("button");
-      jump.className = "link tray-jump";
-      jump.textContent = "Show in chat ↑";
-      jump.addEventListener("click", () => this._jumpToChange(sel.id));
-      sheet.querySelector(".actions")?.appendChild(jump);
-      tray.appendChild(sheet);
-    }
     tray.appendChild(head);
     if (this._trayCollapsed) return;
 
@@ -1900,14 +1984,14 @@ class ClaudeChatPanel extends HTMLElement {
     row.className = "tray-row";
     for (const c of open) {
       const card = document.createElement("div");
-      card.className = "tray-card" + (c.id === this._traySelected ? " selected" : "");
+      card.className = "tray-card" + (c.id === this._reviewId ? " selected" : "");
       card.tabIndex = 0;
       card.setAttribute("role", "button");
       const lines = previewLines(c);
       card.innerHTML = `
         <div class="tray-thumb">${lines.map((l) => `<div class="${l.cls}">${escapeHtml(l.text)}</div>`).join("")}</div>
         <div class="tray-meta">
-          <div class="tray-kind">${escapeHtml(labelForKind(c.kind).replace(/^Pending(: | )/, ""))}</div>
+          <div class="tray-kind">${escapeHtml(kindTitle(c.kind))}</div>
           <div class="tray-title">${escapeHtml(changeTitle(c))}</div>
         </div>
         <div class="tray-quick">
@@ -1915,8 +1999,8 @@ class ClaudeChatPanel extends HTMLElement {
           <button class="no" title="Reject" aria-label="Reject">✕</button>
         </div>`;
       const toggle = () => {
-        this._traySelected = this._traySelected === c.id ? null : c.id;
-        this._renderPendingTray();
+        if (this._reviewId === c.id) this._closeReview();
+        else this._openReview(c.id);
       };
       card.addEventListener("click", toggle);
       card.addEventListener("keydown", (e) => {
@@ -1929,9 +2013,67 @@ class ClaudeChatPanel extends HTMLElement {
     tray.appendChild(row);
   }
 
-  _jumpToChange(changeId) {
-    this._traySelected = null;
+  // --- review side panel ----------------------------------------------------
+
+  _openReview(changeId) {
+    this._reviewId = changeId;
     this._renderPendingTray();
+  }
+
+  _closeReview() {
+    this._reviewId = null;
+    this._renderPendingTray();
+  }
+
+  // Renders the side panel for `_reviewId`. If that change is no longer open
+  // (applied, rejected, superseded), the one that took its place in the list
+  // is shown instead — that is how Apply/Reject step to the next change.
+  _renderReview(open = this._openPendingChanges()) {
+    if (this._reviewId && !open.some((c) => c.id === this._reviewId)) {
+      this._reviewId = open.length ? open[Math.min(this._reviewIndex, open.length - 1)].id : null;
+    }
+    this.toggleAttribute("data-review", !!this._reviewId);
+    const body = this.shadowRoot.querySelector("#review-body");
+    if (!body || !this._reviewId) return;
+    const index = open.findIndex((c) => c.id === this._reviewId);
+    const change = open[index];
+    const sameChange = body.dataset.changeId === change.id;
+    const scrollTop = body.scrollTop;
+    this._reviewIndex = index;
+
+    this.shadowRoot.querySelector("#review-title").innerHTML =
+      `<small>${escapeHtml(kindTitle(change.kind))}</small>${escapeHtml(changeTitle(change))}`;
+    body.dataset.changeId = change.id;
+    body.innerHTML = `<p>${escapeHtml(change.summary || "")}</p>${changeBodyHtml(change)}`;
+    body.scrollTop = sameChange ? scrollTop : 0;
+
+    const footer = this.shadowRoot.querySelector("#review-footer");
+    footer.innerHTML = `
+      <button class="primary approve">Apply</button>
+      <button class="reject">Reject</button>
+      <button class="link jump">Show in chat</button>
+      <span class="review-pager">
+        <button class="prev" aria-label="Previous change" title="Previous change" ${index === 0 ? "disabled" : ""}>‹</button>
+        <span class="pos">${index + 1} of ${open.length}</span>
+        <button class="next" aria-label="Next change" title="Next change" ${index === open.length - 1 ? "disabled" : ""}>›</button>
+      </span>`;
+    // Disable while the request runs (no double apply); the session reload
+    // re-renders the panel on the next open change.
+    const act = async (fn) => {
+      footer.querySelectorAll("button").forEach((btn) => { btn.disabled = true; });
+      try { await fn.call(this, change.id); } finally { this._renderReview(); }
+    };
+    footer.querySelector(".approve").addEventListener("click", () => act(this._approveChange));
+    footer.querySelector(".reject").addEventListener("click", () => act(this._rejectChange));
+    footer.querySelector(".jump").addEventListener("click", () => this._jumpToChange(change.id));
+    footer.querySelector(".prev").addEventListener("click", () => this._openReview(open[index - 1].id));
+    footer.querySelector(".next").addEventListener("click", () => this._openReview(open[index + 1].id));
+  }
+
+  _jumpToChange(changeId) {
+    // Phone: the review page covers the chat — close it. Desktop: the panel
+    // sits next to the chat, so it can stay open.
+    if (this._narrow) this._closeReview();
     const card = this.shadowRoot.querySelector(`#messages .pending-card[data-change-id="${changeId}"]`);
     if (!card) return;
     card.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -1967,40 +2109,8 @@ class ClaudeChatPanel extends HTMLElement {
       : (change._superseded ? " superseded" : "");
     el.className = "pending-card" + stateClass;
     el.dataset.changeId = change.id;
-    let body;
-    const p = change.payload || {};
-    if (change.kind === "service_call") {
-      const target = p.target && Object.keys(p.target).length
-        ? `\nTarget: ${JSON.stringify(p.target)}` : "";
-      const data = p.service_data && Object.keys(p.service_data).length
-        ? `\nData: ${JSON.stringify(p.service_data, null, 2)}` : "";
-      body = `<div class="service-payload">${escapeHtml(`${p.domain}.${p.service}${target}${data}`)}</div>`;
-    } else if (change.kind === "config_entry_action") {
-      body = `<div class="service-payload">${escapeHtml(`${p.action} → ${p.title} (${p.domain})`)}</div>`;
-    } else if (change.kind === "repair_ignore") {
-      body = `<div class="service-payload">${escapeHtml(`${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`)}</div>`;
-    } else if (/^(automation|script|scene|helper|area|floor|label)_create$/.test(change.kind)) {
-      body = `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
-    } else if (/^(automation|script|scene|helper)_update$/.test(change.kind)) {
-      body = change.diff
-        ? `<div class="diff">${formatDiff(change.diff)}</div>`
-        : `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
-    } else if (/^(automation|script|scene|helper|area|floor|label)_delete$/.test(change.kind) || change.kind === "entity_remove") {
-      body = `<div class="service-payload">Will remove:\n\n${escapeHtml(p.yaml || "")}</div>`;
-    } else if (change.kind === "file_write") {
-      const preview = (p.content || "").length > 4000
-        ? p.content.slice(0, 4000) + "\n… (truncated)"
-        : (p.content || "");
-      body = change.diff
-        ? `<div class="diff">${formatDiff(change.diff)}</div>`
-        : `<div class="service-payload">${escapeHtml(`${p.path}\n\n${preview}`)}</div>`;
-    } else if (change.kind === "resource_add") {
-      body = `<div class="service-payload">${escapeHtml(`${p.res_type}: ${p.url}`)}</div>`;
-    } else if (change.diff) {
-      body = `<div class="diff">${formatDiff(change.diff)}</div>`;
-    } else {
-      body = "";
-    }
+    const isOpen = status === "pending" && !change._superseded;
+    const body = changeBodyHtml(change);
     const statusLabel =
       status === "accepted" ? '<div class="superseded-label">✓ Applied</div>'
       : status === "rejected" ? '<div class="superseded-label">✗ Rejected</div>'
@@ -2008,10 +2118,7 @@ class ClaudeChatPanel extends HTMLElement {
       : change._superseded
         ? '<div class="superseded-label">Superseded by a newer proposal below — act on that one instead.</div>'
         : "";
-    // "Pending: create scene" → "Create scene" once the card is resolved.
-    const doneLabel = labelForKind(change.kind)
-      .replace(/^Pending(: | )/, "")
-      .replace(/^./, (c) => c.toUpperCase());
+    const doneLabel = kindTitle(change.kind);
     const heading =
       status === "accepted" ? `✓ ${doneLabel} — applied`
       : status === "rejected" ? `✗ ${doneLabel} — rejected`
@@ -2021,11 +2128,12 @@ class ClaudeChatPanel extends HTMLElement {
     el.innerHTML = `
       <h3>${heading}</h3>
       <p>${escapeHtml(change.summary)}</p>
-      ${body}
+      ${body ? `<div class="change-body">${body}</div>` : ""}
       ${statusLabel}
       <div class="actions">
         <button class="primary approve">Apply</button>
         <button class="reject">Reject</button>
+        ${isOpen ? '<button class="link review-link">Review in side panel</button>' : ""}
       </div>
       ${canUndo ? '<div class="undo-actions"><button class="undo">↩ Undo</button></div>' : ""}
     `;
@@ -2034,16 +2142,77 @@ class ClaudeChatPanel extends HTMLElement {
         this._revertChange(change.id)
       );
     }
-    if (status === "pending" && !change._superseded) {
+    if (isOpen) {
       el.querySelector(".approve").addEventListener("click", () =>
         this._approveChange(change.id)
       );
       el.querySelector(".reject").addEventListener("click", () =>
         this._rejectChange(change.id)
       );
+      el.querySelector(".review-link").addEventListener("click", () =>
+        this._openReview(change.id)
+      );
     }
     container.appendChild(el);
+    // Fade out the capped body only when it actually overflows. Before
+    // layout (hidden chat page) fall back to counting lines.
+    const wrap = el.querySelector(".change-body");
+    if (wrap) {
+      requestAnimationFrame(() => {
+        const clipped = wrap.clientHeight
+          ? wrap.scrollHeight > wrap.clientHeight + 1
+          : wrap.textContent.split("\n").length > 10;
+        wrap.classList.toggle("clipped", clipped);
+        if (clipped && isOpen) {
+          wrap.classList.add("openable");
+          wrap.title = "Review in side panel";
+          wrap.addEventListener("click", () => this._openReview(change.id));
+        }
+      });
+    }
   }
+}
+
+// The full body of a change (diff / YAML / payload), shared by the inline
+// cards and the review side panel.
+function changeBodyHtml(change) {
+  const p = change.payload || {};
+  if (change.kind === "service_call") {
+    const target = p.target && Object.keys(p.target).length
+      ? `\nTarget: ${JSON.stringify(p.target)}` : "";
+    const data = p.service_data && Object.keys(p.service_data).length
+      ? `\nData: ${JSON.stringify(p.service_data, null, 2)}` : "";
+    return `<div class="service-payload">${escapeHtml(`${p.domain}.${p.service}${target}${data}`)}</div>`;
+  }
+  if (change.kind === "config_entry_action") {
+    return `<div class="service-payload">${escapeHtml(`${p.action} → ${p.title} (${p.domain})`)}</div>`;
+  }
+  if (change.kind === "repair_ignore") {
+    return `<div class="service-payload">${escapeHtml(`${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`)}</div>`;
+  }
+  if (/^(automation|script|scene|helper|area|floor|label)_create$/.test(change.kind)) {
+    return `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
+  }
+  if (/^(automation|script|scene|helper)_update$/.test(change.kind)) {
+    return change.diff
+      ? `<div class="diff">${formatDiff(change.diff)}</div>`
+      : `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
+  }
+  if (/^(automation|script|scene|helper|area|floor|label)_delete$/.test(change.kind) || change.kind === "entity_remove") {
+    return `<div class="service-payload">Will remove:\n\n${escapeHtml(p.yaml || "")}</div>`;
+  }
+  if (change.kind === "file_write") {
+    const preview = (p.content || "").length > 4000
+      ? p.content.slice(0, 4000) + "\n… (truncated)"
+      : (p.content || "");
+    return change.diff
+      ? `<div class="diff">${formatDiff(change.diff)}</div>`
+      : `<div class="service-payload">${escapeHtml(`${p.path}\n\n${preview}`)}</div>`;
+  }
+  if (change.kind === "resource_add") {
+    return `<div class="service-payload">${escapeHtml(`${p.res_type}: ${p.url}`)}</div>`;
+  }
+  return change.diff ? `<div class="diff">${formatDiff(change.diff)}</div>` : "";
 }
 
 function targetKeyFor(change) {
@@ -2197,6 +2366,13 @@ function previewLines(change) {
       text: l,
       cls: l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "",
     }));
+}
+
+// "Pending: update scene" → "Update scene".
+function kindTitle(kind) {
+  return labelForKind(kind)
+    .replace(/^Pending(: | )/, "")
+    .replace(/^./, (c) => c.toUpperCase());
 }
 
 function labelForKind(kind) {

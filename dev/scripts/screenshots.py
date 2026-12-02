@@ -123,7 +123,7 @@ async def main() -> None:
             await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
             await page.wait_for_timeout(400)
             await shot(page, "03_change_preview")
-            await p.evaluate("p => p.shadowRoot.querySelector('.tray-close')?.click()")
+            await p.evaluate("p => p._closeReview()")
             await page.wait_for_timeout(200)
 
         await p.evaluate("p => p.shadowRoot.querySelector('#chat-menu-btn').click()")

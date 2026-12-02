@@ -140,8 +140,53 @@ async def main() -> None:
         cards = await p.evaluate("p => p.shadowRoot.querySelectorAll('.tray-card').length")
         check("tray shows one card per open change", cards == 2, cards)
         await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
+        await page.wait_for_timeout(300)
+        side = await p.evaluate(
+            """p => {
+              const r = p.shadowRoot.querySelector('#review').getBoundingClientRect();
+              const m = p.shadowRoot.querySelector('.main').getBoundingClientRect();
+              return {review: r.width > 0, main: m.width > 0, beside: m.right <= r.left + 1,
+                      pager: p.shadowRoot.querySelector('.review-pager .pos')?.textContent,
+                      selected: p.shadowRoot.querySelector('.tray-card.selected') !== null};
+            }"""
+        )
+        check("desktop: card opens the review side panel next to the chat",
+              side["review"] and side["main"] and side["beside"] and side["selected"], side)
+        check("desktop: pager shows 1 of 2", side["pager"] == "1 of 2", side["pager"])
+        await p.evaluate("p => p.shadowRoot.querySelector('.review-pager .next').click()")
+        await page.wait_for_timeout(100)
+        pos = await p.evaluate("p => p.shadowRoot.querySelector('.review-pager .pos').textContent")
+        check("desktop: pager steps to the next change", pos == "2 of 2", pos)
+        await page.keyboard.press("Escape")
         await page.wait_for_timeout(200)
-        check("card opens preview sheet", await p.evaluate("p => !!p.shadowRoot.querySelector('.tray-sheet .pending-card')"))
+        check("desktop: Esc closes the side panel", await p.evaluate(
+            "p => !p.hasAttribute('data-review') && getComputedStyle(p.shadowRoot.querySelector('#review')).display == 'none'"))
+
+        # Phone: the same review opens full-screen with a back arrow.
+        await page.set_viewport_size({"width": 400, "height": 800})
+        await page.wait_for_timeout(600)
+        await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
+        await page.wait_for_timeout(300)
+        phone = await p.evaluate(
+            """p => {
+              const sr = p.shadowRoot;
+              return {width: sr.querySelector('#review').getBoundingClientRect().width,
+                      main: getComputedStyle(sr.querySelector('.main')).display,
+                      back: getComputedStyle(sr.querySelector('#review-back')).display,
+                      close: getComputedStyle(sr.querySelector('#review-close')).display,
+                      footer: sr.querySelector('#review-footer').getBoundingClientRect().bottom <= innerHeight + 1};
+            }"""
+        )
+        check("phone: review is full-screen with a back button",
+              phone["width"] >= 399 and phone["main"] == "none" and phone["back"] != "none"
+              and phone["close"] == "none" and phone["footer"], phone)
+        await p.evaluate("p => p.shadowRoot.querySelector('#review-back').click()")
+        await page.wait_for_timeout(200)
+        s = await state(p)
+        check("phone: back closes the review, chat stays", s["view"] == "chat" and await p.evaluate(
+            "p => !p.hasAttribute('data-review')"), s)
+        await page.set_viewport_size({"width": 1100, "height": 800})
+        await page.wait_for_timeout(600)
 
         await p.evaluate("p => p.shadowRoot.querySelector('#chat-menu-btn').click()")
         await page.wait_for_timeout(200)
@@ -170,10 +215,29 @@ async def main() -> None:
             await page.wait_for_timeout(2500)
             p = await panel(page)
             await p.evaluate(f"p => {{ p._selectedModel = '{LIVE_MODEL}'; }}")
-            await p.evaluate("p => p._sendMessage('Antworte nur mit: ok')")
+            before = await p.evaluate("async p => (await p._send('claude_chat/list_sessions')).sessions.map(s => s.id)")
+            # Sent twice without waiting (double Enter while the chat is
+            # being created): must create one chat with one message.
+            await p.evaluate(
+                "p => Promise.all([p._sendMessage('Antworte nur mit: ok'), p._sendMessage('Antworte nur mit: ok')])"
+            )
             await wait_idle(p, page)
+            await page.wait_for_timeout(500)
             live_sid = await p.evaluate("p => p._activeSessionId")
             check("first message creates the chat", bool(live_sid) and (await state(p))["path"].endswith(live_sid))
+            dbl = await p.evaluate(
+                """async (p, before) => {
+                  const added = (await p._send('claude_chat/list_sessions')).sessions.filter(s => !before.includes(s.id));
+                  const s = await p._send('claude_chat/get_session', {session_id: p._activeSessionId});
+                  return {chats: added.length, users: s.messages.filter(m => m.role === 'user').length,
+                          answered: s.messages.some(m => m.role === 'assistant'),
+                          shown: p.shadowRoot.querySelectorAll('.message.assistant').length > 0,
+                          streaming: p._isStreaming};
+                }""",
+                before,
+            )
+            check("double send in a new chat sends once and shows the answer",
+                  dbl == {"chats": 1, "users": 1, "answered": True, "shown": True, "streaming": False}, dbl)
             check("cost is shown", await p.evaluate("p => p._activeSession.cost_usd > 0"))
 
             await p.evaluate("p => p.shadowRoot.querySelector('.user-actions .retry').click()")
