@@ -681,6 +681,14 @@ class ClaudeChatPanel extends HTMLElement {
     this._onKeydown = (e) => {
       if (e.key === "Escape" && this._reviewId && !e.defaultPrevented) this._closeReview();
     };
+    // Phone: the review page has its own history entry (same URL, state
+    // marker), so browser/hardware back closes it and stays in the chat.
+    this._reviewPushed = false;
+    this._onPopstate = () => {
+      if (history.state?.claudeChatReview) return;
+      this._reviewPushed = false;
+      if (this._reviewId) this._closeReview();
+    };
   }
 
   set hass(value) {
@@ -710,6 +718,9 @@ class ClaudeChatPanel extends HTMLElement {
     if (narrow === this._narrow) return;
     this._narrow = narrow;
     this.toggleAttribute("narrow", narrow);
+    const label = reviewLabel(narrow);
+    this.shadowRoot.querySelectorAll(".review-link").forEach((b) => { b.textContent = label; });
+    this.shadowRoot.querySelectorAll(".change-body.openable").forEach((w) => { w.title = label; });
     this._maybeOpenLatest();
   }
   set route(value) {
@@ -722,6 +733,7 @@ class ClaudeChatPanel extends HTMLElement {
 
   connectedCallback() {
     window.addEventListener("keydown", this._onKeydown);
+    window.addEventListener("popstate", this._onPopstate);
     if (!this.shadowRoot.firstChild) {
       this._render();
     } else {
@@ -733,6 +745,7 @@ class ClaudeChatPanel extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("keydown", this._onKeydown);
+    window.removeEventListener("popstate", this._onPopstate);
   }
 
   // --- API helpers ---------------------------------------------------------
@@ -2016,6 +2029,12 @@ class ClaudeChatPanel extends HTMLElement {
   // --- review side panel ----------------------------------------------------
 
   _openReview(changeId) {
+    // Phone: push a history entry on the same URL (no location-changed, so
+    // HA's router sees no panel change). Desktop: no history entries.
+    if (this._narrow && !this._reviewId && !this._reviewPushed) {
+      history.pushState({ ...history.state, claudeChatReview: true }, "", location.href);
+      this._reviewPushed = true;
+    }
     this._reviewId = changeId;
     this._renderPendingTray();
   }
@@ -2033,6 +2052,12 @@ class ClaudeChatPanel extends HTMLElement {
       this._reviewId = open.length ? open[Math.min(this._reviewIndex, open.length - 1)].id : null;
     }
     this.toggleAttribute("data-review", !!this._reviewId);
+    // Closed (←, ×, Esc, last change applied/rejected): drop the entry we
+    // pushed so no dangling history step is left behind.
+    if (!this._reviewId && this._reviewPushed) {
+      this._reviewPushed = false;
+      if (history.state?.claudeChatReview) history.back();
+    }
     const body = this.shadowRoot.querySelector("#review-body");
     if (!body || !this._reviewId) return;
     const index = open.findIndex((c) => c.id === this._reviewId);
@@ -2133,7 +2158,7 @@ class ClaudeChatPanel extends HTMLElement {
       <div class="actions">
         <button class="primary approve">Apply</button>
         <button class="reject">Reject</button>
-        ${isOpen ? '<button class="link review-link">Review in side panel</button>' : ""}
+        ${isOpen ? `<button class="link review-link">${reviewLabel(this._narrow)}</button>` : ""}
       </div>
       ${canUndo ? '<div class="undo-actions"><button class="undo">↩ Undo</button></div>' : ""}
     `;
@@ -2165,12 +2190,17 @@ class ClaudeChatPanel extends HTMLElement {
         wrap.classList.toggle("clipped", clipped);
         if (clipped && isOpen) {
           wrap.classList.add("openable");
-          wrap.title = "Review in side panel";
+          wrap.title = reviewLabel(this._narrow);
           wrap.addEventListener("click", () => this._openReview(change.id));
         }
       });
     }
   }
+}
+
+// Label of the inline card's review button: the phone opens a full-screen page.
+function reviewLabel(narrow) {
+  return narrow ? "Review" : "Review in side panel";
 }
 
 // The full body of a change (diff / YAML / payload), shared by the inline

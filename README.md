@@ -15,10 +15,10 @@ A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your H
 **On the desktop the chat list sits next to the open chat. Ask about your home — Claude calls read-only tools (collapsible) and answers in plain language. Model, effort and the chat's cost sit in the header.**
 ![answer](screenshots/01_answer.png)
 
-**Changes are only proposed. Open approvals are pinned above the message box, each with a preview of what changes; the chat list shows how many are open and what each chat cost.**
+**Changes are only proposed. Open approvals are pinned above the message box, each with a preview of what changes; the chat list shows how many are open and what each chat cost. Click a card to review the full diff in a side panel next to the chat.**
 ![approvals tray](screenshots/02_approvals_tray.png)
 
-**Click a card for the full diff, then Apply or Reject — nothing is saved before that.**
+**Click a card to review the full diff in a side panel next to the chat — Apply / Reject, or step through all open changes. Nothing is saved before that.**
 ![change preview](screenshots/03_change_preview.png)
 
 **Model and effort in the chat's ⋮ menu**

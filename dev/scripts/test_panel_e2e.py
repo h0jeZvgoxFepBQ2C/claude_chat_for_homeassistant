@@ -139,8 +139,12 @@ async def main() -> None:
         )
         cards = await p.evaluate("p => p.shadowRoot.querySelectorAll('.tray-card').length")
         check("tray shows one card per open change", cards == 2, cards)
+        label = await p.evaluate("p => p.shadowRoot.querySelector('.messages .review-link')?.textContent")
+        check("desktop: inline card says 'Review in side panel'", label == "Review in side panel", label)
+        hist = await page.evaluate("history.length")
         await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
         await page.wait_for_timeout(300)
+        check("desktop: opening the review adds no history entry", await page.evaluate("history.length") == hist)
         side = await p.evaluate(
             """p => {
               const r = p.shadowRoot.querySelector('#review').getBoundingClientRect();
@@ -165,6 +169,10 @@ async def main() -> None:
         # Phone: the same review opens full-screen with a back arrow.
         await page.set_viewport_size({"width": 400, "height": 800})
         await page.wait_for_timeout(600)
+        label = await p.evaluate("p => p.shadowRoot.querySelector('.messages .review-link')?.textContent")
+        check("phone: inline card says 'Review'", label == "Review", label)
+        chat_path = (await state(p))["path"]
+        hist = await page.evaluate("history.length")
         await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
         await page.wait_for_timeout(300)
         phone = await p.evaluate(
@@ -185,6 +193,20 @@ async def main() -> None:
         s = await state(p)
         check("phone: back closes the review, chat stays", s["view"] == "chat" and await p.evaluate(
             "p => !p.hasAttribute('data-review')"), s)
+        check("phone: ← leaves no extra history entry", await page.evaluate(
+            "!history.state?.claudeChatReview") and s["path"] == chat_path, s)
+
+        # Browser / hardware back closes the review and stays in the chat.
+        await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
+        await page.wait_for_timeout(300)
+        check("phone: opening the review pushes a history entry", await page.evaluate(
+            "history.state?.claudeChatReview === true && history.length") == hist + 1)
+        await page.go_back()
+        await page.wait_for_timeout(800)
+        s = await state(p)
+        check("phone: browser back closes the review, chat stays",
+              s["view"] == "chat" and s["path"] == chat_path
+              and await p.evaluate("p => !p.hasAttribute('data-review')"), s)
         await page.set_viewport_size({"width": 1100, "height": 800})
         await page.wait_for_timeout(600)
 
