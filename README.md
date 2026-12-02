@@ -15,18 +15,15 @@ Early release: usable, but try it on a non-critical instance first and please re
 **Ask about your home: Claude reads what it needs and answers.**
 ![answer](screenshots/01_answer.png)
 
-**Proposed changes wait above the message box for your approval.**
-![approvals tray](screenshots/02_approvals_tray.png)
-
-**Review the full diff, then Apply or Reject.**
-![change preview](screenshots/03_change_preview.png)
+**Changes wait in the sidebar: what changes and the YAML diff. Apply or Reject.**
+![changes sidebar](screenshots/02_changes_sidebar.png)
 
 **Model and effort per chat.**
-![chat menu](screenshots/04_chat_menu.png)
+![chat menu](screenshots/03_chat_menu.png)
 
-**On the phone: chat list and chat as separate pages.**
+**On the phone: chips in the chat, changes in a bottom sheet.**
 
-<img src="screenshots/06_mobile_list.png" width="300" alt="chat list on a phone"> <img src="screenshots/07_mobile_chat.png" width="300" alt="chat on a phone">
+<img src="screenshots/04_mobile_chat.png" width="300" alt="chat with change chips on a phone"> <img src="screenshots/05_mobile_changes.png" width="300" alt="changes bottom sheet on a phone">
 
 ## Extended MCP — what it adds to Home Assistant's built-in MCP server
 
@@ -52,7 +49,7 @@ HA's built-in MCP server is made for using your home: control devices, read stat
 2. In Home Assistant's **Model Context Protocol Server** integration, select **Claude Chat (full access)** (or "All LLM APIs").
 3. In claude.ai or Claude Desktop, add (or reuse) the Home Assistant connector at `https://<your-home-assistant>/api/mcp` and log in with an admin account. The URL must be reachable from the internet, e.g. via Home Assistant Cloud.
 
-Changes made over MCP are only staged; you approve them in the panel, in a chat named "claude.ai · ‹date›". The option **Let MCP clients apply changes themselves** is off by default, because content Claude reads (files, logs, entity names) could try to talk it into applying something.
+Changes made over MCP are only staged; you approve them in the panel's Changes sidebar (MCP changes appear in a chat named "claude.ai · ‹date›"). The option **Let MCP clients apply changes themselves** is off by default, because content Claude reads (files, logs, entity names) could try to talk it into applying something.
 
 ## Installation
 

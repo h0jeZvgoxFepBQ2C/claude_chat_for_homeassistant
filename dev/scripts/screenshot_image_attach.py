@@ -16,11 +16,9 @@ from playwright.async_api import async_playwright
 
 from screenshots import (  # type: ignore[import-not-found]
     HA_URL,
-    OUT,
     VIEWPORT,
     _wait_for_streaming_state,
     chat_panel_handle,
-    click_new_chat,
     login_if_needed,
     open_panel,
     shot,

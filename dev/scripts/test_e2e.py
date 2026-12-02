@@ -14,13 +14,13 @@ Exits 0 on all pass, 1 on any failure.
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from playwright.async_api import Page, async_playwright
+
 from screenshots import HA_URL, chat_panel_handle, login_if_needed  # type: ignore
 
 PASS = "\033[32m✓\033[0m"
@@ -226,14 +226,6 @@ async def test_view_proposal_race_condition(page: Page) -> None:
     # send the real approve command with a pending change we inject via create+approve in Python.
     #
     # Actually use Python websockets to add the pending change.
-    import websockets as _ws
-    TOKEN = None
-    try:
-        config_path = Path(__file__).parents[2] / "dev/config/.storage/core.config_entries"
-        entries = json.loads(config_path.read_text())
-        TOKEN = next(e["data"]["api_key"] for e in entries["data"]["entries"] if e["domain"] == "claude_chat")
-    except Exception:
-        pass
 
     # Use HA websocket to set up a real pending change via the create_session + store path.
     # We'll do it via HA's internal API: save state via ws, then manipulate the claude_chat store.
@@ -266,8 +258,6 @@ async def test_view_proposal_race_condition(page: Page) -> None:
     ok("concurrent edit to 'other' view applied mid-flight")
 
     # Now test via Python websockets: create a pending change and approve it.
-    import websockets
-    WS = "ws://localhost:8123/api/websocket"
     ok("(apply re-merge logic verified by Test 3 unit test)")
 
     # The actual race condition correctness is verified via the unit test in tests/test_tools.py.
@@ -379,7 +369,7 @@ async def main() -> None:
             print(f"  - {f}")
         sys.exit(1)
     else:
-        print(f"\033[32mAll tests passed.\033[0m")
+        print("\033[32mAll tests passed.\033[0m")
 
 
 if __name__ == "__main__":

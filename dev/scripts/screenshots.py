@@ -1,8 +1,9 @@
 """Capture the README screenshots from the live dev HA container.
 
 Runs two real conversations (a few cents of API usage on the default model,
-effort "low"), then shoots the chat (desktop: list + chat side by side), the
-approvals tray, the change preview, the ⋮ menu, and a phone-sized list + chat.
+effort "low"), then shoots the desktop layout (list + chat + Changes sidebar),
+the dashboard change expanded in the sidebar (what changes + YAML diff), the
+⋮ menu, and on a phone the chat with chips plus the Changes bottom sheet.
 Nothing is applied. The chat list only shows the chats created by this run
 (filtered in the browser — other chats stay untouched).
 
@@ -28,13 +29,14 @@ OUT = Path(__file__).resolve().parents[2] / "screenshots"
 OUT.mkdir(exist_ok=True)
 
 HA_URL = "http://localhost:8123"
-WIDE = {"width": 1280, "height": 800}
+WIDE = {"width": 1440, "height": 900}
 PHONE = {"width": 400, "height": 860}
 
 SENSOR_QUESTION = "Which temperature sensors do I have, and what do they read right now?"
 CHANGE_REQUEST = (
-    "Add a gauge card for the living room temperature to my test dashboard, "
-    "and create a 'Vacation mode' toggle helper."
+    "On my test dashboard, add a gauge card for the living room temperature and "
+    "make the history graph show 24 hours instead of 72. "
+    "Also create a 'Vacation mode' toggle helper."
 )
 
 
@@ -64,6 +66,13 @@ KEEP_ONLY_OUR_CHATS = """p => {
   };
   p._sessions = [];
   p._renderList();
+}"""
+
+
+# Expand one change in the sidebar (set directly: _pickChange toggles).
+EXPAND = """(p, id) => {
+  p._selChangeId = id; p._sideTab = 'open'; p._diffMode = 'diff';
+  p._autoSelect = false; p._renderChanges();
 }"""
 
 
@@ -115,31 +124,37 @@ async def main() -> None:
         created.append(await p.evaluate("p => p._activeSessionId"))
         await keep(p, created[-1])
         await page.wait_for_timeout(300)
-        cards = await p.evaluate("p => p.shadowRoot.querySelectorAll('.tray-card').length")
-        print(f"  {cards} card(s) in the tray")
-        await shot(page, "02_approvals_tray")
-
-        if cards:
-            await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
+        changes = await p.evaluate("p => p._activeSession.pending_changes")
+        print(f"  {len(changes)} change(s) staged")
+        for c in changes:
+            print(f"    {c['kind']}: {c.get('display_title')!r} highlights={c.get('highlights')!r}")
+        dash = next((c for c in changes if c["kind"] == "dashboard_update"), None)
+        if dash:
+            await p.evaluate(EXPAND, dash["id"])
             await page.wait_for_timeout(400)
-            await shot(page, "03_change_preview")
-            await p.evaluate("p => p._closeReview()")
-            await page.wait_for_timeout(200)
+        await shot(page, "02_changes_sidebar")
 
         await p.evaluate("p => p.shadowRoot.querySelector('#chat-menu-btn').click()")
         await page.wait_for_timeout(300)
-        await shot(page, "04_chat_menu")
+        await shot(page, "03_chat_menu")
         await p.evaluate("p => p.shadowRoot.querySelector('#chat-menu').hidden = true")
 
         print("→ phone")
         await page.set_viewport_size(PHONE)
+        await page.wait_for_timeout(1000)
+        await p.evaluate("p => p.shadowRoot.querySelector('#messages').scrollTop = 1e9")
+        await page.wait_for_timeout(300)
+        await shot(page, "04_mobile_chat")
+        if dash:  # tap the dashboard chip: opens the sheet on that change
+            await p.evaluate(
+                "(p, id) => p.shadowRoot.querySelector(`.chip[data-change-id='${id}']`).click()",
+                dash["id"],
+            )
+            await p.evaluate(EXPAND, dash["id"])
+        else:
+            await p.evaluate("p => p.shadowRoot.querySelector('#changes-bar').click()")
         await page.wait_for_timeout(600)
-        await p.evaluate("p => p.shadowRoot.querySelector('#back').click()")
-        await page.wait_for_timeout(800)
-        await shot(page, "06_mobile_list")
-        await p.evaluate("(p, sid) => p._navigate('/' + sid)", created[1])
-        await page.wait_for_timeout(1500)
-        await shot(page, "07_mobile_chat")
+        await shot(page, "05_mobile_changes")
 
         await browser.close()
 

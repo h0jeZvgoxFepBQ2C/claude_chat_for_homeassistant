@@ -98,3 +98,9 @@ def test_dashboard_and_view_titles():
     assert _view_title({"path": "bad"}, None, 0) == "bad"
     assert _view_title({"cards": []}, {"title": "Alt"}, 0) == "Alt"
     assert _view_title({}, {}, 2) == "View 3"
+
+
+def test_added_item_label_uses_list_name_only():
+    old = {"sections": [{"type": "grid", "cards": [{"type": "heading"}]}]}
+    new = {"sections": [{"type": "grid", "cards": [{"type": "heading"}, {"type": "gauge", "name": "Temp"}]}]}
+    assert highlights(old, new) == [{"label": "cards", "before": None, "after": "card 'Temp' (gauge)"}]

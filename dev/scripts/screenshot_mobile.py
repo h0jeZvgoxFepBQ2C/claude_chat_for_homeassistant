@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 from playwright.async_api import async_playwright
 
-from screenshots import HA_URL, OUT, login_if_needed, open_panel, chat_panel_handle, shot
+from screenshots import HA_URL, OUT, chat_panel_handle, login_if_needed, open_panel, shot
 
 IPHONE = {"width": 390, "height": 844}  # iPhone 14
 

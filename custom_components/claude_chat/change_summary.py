@@ -164,11 +164,14 @@ def _walk(
             out.append(highlight(_label(ctx, path), fmt(", ".join(map(fmt, old))), fmt(", ".join(map(fmt, new)))))
             return
         field = path[-1] if path else None
+        # Added/removed items: the list's own name is enough ("cards", not
+        # "sections.cards"); the item description says the rest.
+        whole = _label(ctx, path[-1:])
         for o, n in _pair_lists(old, new):
             if o is None:
-                out.append(highlight(_label(ctx, path), None, describe(n, field)))
+                out.append(highlight(whole, None, describe(n, field)))
             elif n is None:
-                out.append(highlight(_label(ctx, path), describe(o, field), None))
+                out.append(highlight(whole, describe(o, field), None))
             else:
                 _walk(o, n, ctx, path, out, name_for)
         return

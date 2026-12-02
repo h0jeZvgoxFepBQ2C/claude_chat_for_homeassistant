@@ -187,6 +187,8 @@ const STYLES = `
   .message.assistant {
     background: var(--secondary-background-color);
   }
+  /* Tables need the room; they still scroll if even that isn't enough. */
+  .message.assistant:has(table) { max-width: 100%; }
   /* Markdown styles inside assistant bubbles */
   .message.assistant > *:first-child { margin-top: 0; }
   .message.assistant > *:last-child { margin-bottom: 0; }
@@ -220,7 +222,11 @@ const STYLES = `
     border-collapse: collapse;
     margin: 8px 0;
     font-size: 13px;
-    width: 100%;
+    /* Wide tables (long entity ids) scroll inside the bubble instead of
+       sticking out of it. */
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
   }
   .message.assistant th, .message.assistant td {
     border: 1px solid var(--divider-color);
