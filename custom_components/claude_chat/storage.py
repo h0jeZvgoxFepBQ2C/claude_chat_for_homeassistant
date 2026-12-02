@@ -65,6 +65,8 @@ class Session:
     pending_changes: list[PendingChange] = field(default_factory=list)
     # model id → token counters (see pricing.USAGE_FIELDS)
     usage: dict[str, dict[str, int]] = field(default_factory=dict)
+    # ISO date: this is the chat that collects that day's MCP changes.
+    mcp_day: str | None = None
 
 
 class SessionStore:
@@ -90,6 +92,7 @@ class SessionStore:
                     PendingChange(**p) for p in raw.get("pending_changes", [])
                 ],
                 usage=raw.get("usage") or {},
+                mcp_day=raw.get("mcp_day"),
             )
             self._sessions[session.id] = session
         self._loaded = True
@@ -106,6 +109,7 @@ class SessionStore:
                         "messages": [asdict(m) for m in s.messages],
                         "pending_changes": [asdict(p) for p in s.pending_changes],
                         "usage": s.usage,
+                        "mcp_day": s.mcp_day,
                     }
                     for s in self._sessions.values()
                 ]

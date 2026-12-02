@@ -13,7 +13,11 @@ from custom_components.claude_chat.const import (
     CONF_MCP_ENABLED,
     DOMAIN,
 )
-from custom_components.claude_chat.mcp_api import API_ID, MCP_SESSION_PREFIX
+from custom_components.claude_chat.mcp_api import (
+    API_ID,
+    LEGACY_MCP_SESSION_PREFIX,
+    MCP_SESSION_PREFIX,
+)
 from custom_components.claude_chat.tools import TOOL_DEFINITIONS
 
 
@@ -76,7 +80,12 @@ async def test_every_tool_formats_for_mcp_unchanged(hass, configured_entry, admi
         assert schema["type"] == "object"
         if tool.name in by_name:
             expected = by_name[tool.name]
-            assert schema["properties"] == expected.get("properties", {})
+            props = dict(schema["properties"])
+            if tool.name.startswith("propose_"):
+                assert props.pop("chat_title")["type"] == "string"
+            else:
+                assert "chat_title" not in props
+            assert props == expected.get("properties", {})
             assert sorted(schema.get("required", [])) == sorted(expected.get("required", []))
 
 
@@ -98,9 +107,9 @@ async def test_propose_then_apply_via_mcp(hass, configured_entry, admin_id):
     )
     change_id = staged["pending_change_id"]
 
-    # Lands in today's claude.ai session, visible in the panel.
+    # Lands in today's MCP session, visible in the panel.
     store = hass.data[DOMAIN]["store"]
-    session = next(s for s in store.list_sessions() if s["title"].startswith(MCP_SESSION_PREFIX))
+    session = next(s for s in store.list_sessions() if store.get(s["id"]).mcp_day)
     assert session["has_pending"]
 
     pending = await _call(api, "list_pending_changes")
@@ -177,3 +186,90 @@ async def test_apply_change_off_by_default(hass, fake_anthropic, hass_admin_user
     )
     assert "panel" in result.data["error"]
     assert entry.options.get(CONF_MCP_ALLOW_APPLY) is None
+
+
+async def _propose_label(api, name, summary, **extra):
+    return await _call(
+        api, "propose_registry_item",
+        registry="label", action="create", fields={"name": name}, summary=summary, **extra,
+    )
+
+
+def _today():
+    from homeassistant.util import dt as dt_util
+
+    return dt_util.now().date().isoformat()
+
+
+async def test_read_only_call_creates_no_session(hass, configured_entry, admin_id):
+    api = await _api(hass, admin_id)
+    await _call(api, "list_entities")
+    await _call(api, "list_pending_changes")
+    assert hass.data[DOMAIN]["store"].list_sessions() == []
+
+
+async def test_mcp_session_named_after_first_change(hass, configured_entry, admin_id):
+    api = await _api(hass, admin_id)
+    store = hass.data[DOMAIN]["store"]
+    long_summary = "Create a label for all the garden irrigation valves and sprinklers in the backyard"
+    await _propose_label(api, "Garten", long_summary)
+    [s] = store.list_sessions()
+    title = s["title"]
+    assert title.endswith("…") and len(title) <= 60
+    assert long_summary.startswith(title[:-1])
+    assert store.get(s["id"]).mcp_day == _today()
+
+    # Second proposal: same chat, title unchanged.
+    await _propose_label(api, "Keller", "Basement label")
+    [s] = store.list_sessions()
+    assert s["title"] == title and s["pending_count"] == 2
+
+
+async def test_chat_title_wins_and_never_reaches_registry(hass, configured_entry, admin_id):
+    api = await _api(hass, admin_id)
+    registry = hass.data[DOMAIN]["tools"]
+    seen = []
+    orig = registry.call
+
+    async def spy(name, args, session_id, tool_use_id=None):
+        seen.append(dict(args))
+        return await orig(name, args, session_id, tool_use_id)
+
+    registry.call = spy
+    try:
+        await _propose_label(api, "Garten", "Some summary", chat_title="  Tapo-Kameras umstellen ")
+    finally:
+        registry.call = orig
+    assert all("chat_title" not in a for a in seen) and seen
+    [s] = hass.data[DOMAIN]["store"].list_sessions()
+    assert s["title"] == "Tapo-Kameras umstellen"
+
+
+async def test_user_renamed_mcp_session_keeps_name(hass, configured_entry, admin_id):
+    api = await _api(hass, admin_id)
+    store = hass.data[DOMAIN]["store"]
+    await _propose_label(api, "A", "first")
+    [s] = store.list_sessions()
+    await store.rename(s["id"], "My own name")
+    await _propose_label(api, "B", "second", chat_title="Other title")
+    [s] = store.list_sessions()
+    assert s["title"] == "My own name" and s["pending_count"] == 2
+
+
+async def test_legacy_titled_session_is_reused(hass, configured_entry, admin_id):
+    store = hass.data[DOMAIN]["store"]
+    legacy = await store.create(title=LEGACY_MCP_SESSION_PREFIX + _today())
+    api = await _api(hass, admin_id)
+    await _propose_label(api, "A", "Garden label")
+    [s] = store.list_sessions()
+    assert s["id"] == legacy.id and s["title"] == "Garden label"
+    assert store.get(legacy.id).mcp_day == _today()
+
+
+async def test_new_mcp_session_gets_placeholder_until_staged(hass, configured_entry, admin_id):
+    api = await _api(hass, admin_id)
+    # A proposal that fails to stage leaves the placeholder title.
+    res = await _call(api, "propose_registry_item", registry="nope", action="create", fields={}, summary="x")
+    assert "error" in res
+    [s] = hass.data[DOMAIN]["store"].list_sessions()
+    assert s["title"] == MCP_SESSION_PREFIX + _today()

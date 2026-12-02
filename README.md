@@ -49,7 +49,7 @@ HA's built-in MCP server is made for using your home: control devices, read stat
 2. In Home Assistant's **Model Context Protocol Server** integration, select **Claude Chat (full access)** (or "All LLM APIs").
 3. In claude.ai or Claude Desktop, add (or reuse) the Home Assistant connector at `https://<your-home-assistant>/api/mcp` and log in with an admin account. The URL must be reachable from the internet, e.g. via Home Assistant Cloud.
 
-Changes made over MCP are only staged; you approve them in the panel's Changes sidebar (MCP changes appear in a chat named "claude.ai · ‹date›"). The option **Let MCP clients apply changes themselves** is off by default, because content Claude reads (files, logs, entity names) could try to talk it into applying something.
+Changes made over MCP are only staged; you approve them in the panel's Changes sidebar (MCP changes appear in a chat per day, named after what you're working on or the first change). The option **Let MCP clients apply changes themselves** is off by default, because content Claude reads (files, logs, entity names) could try to talk it into applying something.
 
 ## Installation
 
