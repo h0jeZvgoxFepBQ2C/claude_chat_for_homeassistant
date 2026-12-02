@@ -443,6 +443,11 @@ const STYLES = `
     border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.25);
   }
   .tray-sheet .pending-card { margin: 0; border: 0; box-shadow: none; }
+  /* Keep Apply / Reject in view however long the diff is. */
+  .tray-sheet .pending-card .actions {
+    position: sticky; bottom: 0; padding: 10px 0 2px; margin-top: 8px;
+    background: var(--card-background-color);
+  }
   .tray-close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; color: var(--secondary-text-color); cursor: pointer; font-size: 16px; }
   .tray-jump { margin-left: auto; }
   .pending-card.flash { animation: card-flash 1.2s; }
@@ -2137,9 +2142,15 @@ function previewLines(change) {
   } else if (!text && p.content) {
     text = p.content;
   }
-  return text
+  let lines = text
     .split("\n")
-    .filter((l) => l.trim() && !l.startsWith("---") && !l.startsWith("+++"))
+    .filter((l) => l.trim() && !l.startsWith("---") && !l.startsWith("+++"));
+  // For a diff, show what changes — not the context lines around it.
+  if (change.diff) {
+    const changed = lines.filter((l) => /^[+-]/.test(l));
+    if (changed.length) lines = changed;
+  }
+  return lines
     .slice(0, 6)
     .map((l) => ({
       text: l,

@@ -6,24 +6,28 @@
 >
 > *Unofficial community integration. Not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic, used here descriptively to identify the supported model.*
 
-A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your Home Assistant or build dashboard widgets in plain English. Every dashboard edit is staged and shown as a diff so you can approve or reject before anything is saved.
+A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your Home Assistant, debug automations, or change dashboards, automations, helpers, devices and more in plain English. Every change is staged and shown as a diff so you can approve or reject it before anything is saved. Also usable from claude.ai / Claude Desktop over MCP with a Claude subscription.
 
 ## Screenshots
 
-**Asking about sensors — markdown tables, collapsible tool calls, auto-titled sessions**
-![sensor query](screenshots/03_sensor_query.png)
+**Ask about your home — Claude calls read-only tools (collapsible) and answers in plain language. Model, effort and the chat's cost sit in the header.**
+![answer](screenshots/01_answer.png)
 
-**Reviewing a proposed dashboard change — full unified diff, Apply or Reject before anything is saved**
-![pending change diff](screenshots/05_diff_review.png)
+**Changes are only proposed. Open approvals are pinned above the message box, each with a preview of what changes.**
+![approvals tray](screenshots/02_approvals_tray.png)
 
-**…with a natural-language summary of the change below the diff**
-![pending change summary](screenshots/04_pending_change.png)
+**Click a card for the full diff, then Apply or Reject — nothing is saved before that.**
+![change preview](screenshots/03_change_preview.png)
 
-**Creating an automation — Claude generates the YAML, you Apply to write to `automations.yaml` and reload**
-![automation review](screenshots/06_automation_review.png)
+**Model and effort in the chat's ⋮ menu**
+![chat menu](screenshots/04_chat_menu.png)
 
-**Dragging an image into the composer — Claude can see it (screenshots, photos of device labels, wiring diagrams)**
-![image attached](screenshots/11_image_attached.png)
+**Chat list like Home Assistant's own settings pages — open approvals and cost at a glance**
+![chat list](screenshots/05_chat_list.png)
+
+**On the phone**
+
+<img src="screenshots/06_mobile_list.png" width="300" alt="chat list on a phone"> <img src="screenshots/07_mobile_chat.png" width="300" alt="chat on a phone">
 
 ## What it does
 

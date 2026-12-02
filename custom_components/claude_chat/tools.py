@@ -2747,10 +2747,11 @@ def _find_view(views: list[dict[str, Any]], view_path: str) -> tuple[int, dict[s
 
 
 def _format_diff(old: Any, new: Any) -> str:
-    old_text = json.dumps(old, indent=2, sort_keys=True, default=str).splitlines(
+    # ensure_ascii=False: show "°C" / "Küche" in the diff, not "\u00b0C".
+    old_text = json.dumps(old, indent=2, sort_keys=True, default=str, ensure_ascii=False).splitlines(
         keepends=True
     )
-    new_text = json.dumps(new, indent=2, sort_keys=True, default=str).splitlines(
+    new_text = json.dumps(new, indent=2, sort_keys=True, default=str, ensure_ascii=False).splitlines(
         keepends=True
     )
     return "".join(
