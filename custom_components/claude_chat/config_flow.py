@@ -1,12 +1,13 @@
 """Config flow for Claude Chat."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
 from anthropic import AsyncAnthropic, AuthenticationError
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
     TextSelector,
@@ -23,6 +24,8 @@ from .const import (
     DOMAIN,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 _PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
@@ -37,8 +40,10 @@ def _schema(api_key: str, model: str, mcp_enabled: bool, allow_apply: bool) -> v
     )
 
 
-async def _validate_api_key(api_key: str) -> None:
-    client = AsyncAnthropic(api_key=api_key)
+async def _validate_api_key(hass: HomeAssistant, api_key: str) -> None:
+    # The SDK reads config files and SSL certs at construction time, which
+    # would block the event loop — build it in the executor.
+    client = await hass.async_add_executor_job(lambda: AsyncAnthropic(api_key=api_key))
     # Cheapest possible call to verify auth.
     await client.messages.create(
         model="claude-haiku-4-5-20251001",
@@ -47,7 +52,9 @@ async def _validate_api_key(api_key: str) -> None:
     )
 
 
-async def _check(user_input: dict[str, Any], previous_key: str | None = None) -> dict[str, str]:
+async def _check(
+    hass: HomeAssistant, user_input: dict[str, Any], previous_key: str | None = None
+) -> dict[str, str]:
     """Errors for the form: need a working key, or MCP as the only way in."""
     api_key = (user_input.get(CONF_API_KEY) or "").strip()
     if not api_key:
@@ -55,10 +62,11 @@ async def _check(user_input: dict[str, Any], previous_key: str | None = None) ->
     if api_key == previous_key:
         return {}
     try:
-        await _validate_api_key(api_key)
+        await _validate_api_key(hass, api_key)
     except AuthenticationError:
         return {"base": "invalid_auth"}
     except Exception:  # noqa: BLE001
+        _LOGGER.exception("Could not reach the Anthropic API")
         return {"base": "cannot_connect"}
     return {}
 
@@ -74,7 +82,7 @@ class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = await _check(user_input)
+            errors = await _check(self.hass, user_input)
             if not errors:
                 return self.async_create_entry(
                     title="Claude Chat & Extended MCP",
@@ -119,7 +127,7 @@ class ClaudeChatOptionsFlow(OptionsFlow):
         previous_key = current_api_key(self._entry)
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = await _check(user_input, previous_key)
+            errors = await _check(self.hass, user_input, previous_key)
             if not errors:
                 return self.async_create_entry(
                     title="",

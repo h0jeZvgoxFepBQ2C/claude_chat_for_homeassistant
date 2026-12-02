@@ -327,3 +327,29 @@ async def test_history_gets_cache_breakpoint_and_dangling_tool_use_is_repaired(h
     assert sent[-1]["content"][0]["tool_use_id"] == "t1"
     assert sent[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in history[-1].content[-1]
+
+
+async def test_system_prompt_has_language_hint_after_cached_block(hass):
+    hass.config.language = "hu"
+    fake = FakeAsyncAnthropic().script(text_event("ok"))
+    store = SessionStore(hass)
+    await store.async_load()
+    tools = ToolRegistry(hass, store)
+    session = await store.create()
+
+    client = ClaudeClient.__new__(ClaudeClient)
+    client._client = fake
+    client._default_model = "test"
+    client._tools = tools
+
+    async def emit(e):
+        pass
+
+    history = [Message(role="user", content=[{"type": "text", "text": "szia"}])]
+    await client.stream_chat(history, session.id, emit)
+
+    system = fake.calls[0]["system"]
+    assert system[0]["cache_control"] == {"type": "ephemeral"}
+    assert "Hungarian (hu)" not in system[0]["text"]
+    assert "Hungarian (hu)" in system[1]["text"]
+    assert "cache_control" not in system[1]

@@ -105,3 +105,35 @@ async def test_options_flow_toggles_mcp_without_revalidating_key(hass):
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_MCP_ENABLED] is True
     validate.assert_not_called()  # unchanged key isn't re-checked
+
+
+async def test_validate_api_key_builds_client_in_executor(hass):
+    """The SDK reads config files on construction — never on the event loop."""
+    import threading
+
+    from custom_components.claude_chat.config_flow import _validate_api_key
+
+    built_on: list[threading.Thread] = []
+
+    def build(**kwargs):
+        built_on.append(threading.current_thread())
+        return SimpleNamespace(messages=SimpleNamespace(create=AsyncMock()))
+
+    with patch("custom_components.claude_chat.config_flow.AsyncAnthropic", side_effect=build):
+        await _validate_api_key(hass, "sk-test")
+
+    assert built_on == [built_on[0]]
+    assert built_on[0] is not threading.current_thread()  # not the loop thread
+
+
+async def test_unexpected_validation_error_is_logged(hass, caplog):
+    broken = SimpleNamespace(
+        messages=SimpleNamespace(create=AsyncMock(side_effect=RuntimeError("proxy down")))
+    )
+    with patch("custom_components.claude_chat.config_flow.AsyncAnthropic", return_value=broken):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "sk-test", CONF_MODEL: "m"}
+        )
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert "proxy down" in caplog.text

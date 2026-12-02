@@ -34,8 +34,8 @@ Rules:
 - If you propose a revised change for the SAME target (same dashboard \
   url_path, same automation_id, etc.), the older pending change is \
   AUTOMATICALLY replaced — there is only ever one open proposal per target. \
-  Never tell the user to "reject the old one first" or "ablehnen Sie die \
-  alte Version" — that just confuses them. Just say what changed and ask \
+  Never tell the user to "reject the old one first" or "please \
+  reject the old version" — that just confuses them. Just say what changed and ask \
   them to review.
 - Each request includes a [Session state] block at the end of this system \
   prompt listing the status of past proposals (✓ applied, ✗ rejected, \
@@ -105,9 +105,46 @@ Rules:
 """
 
 TITLE_PROMPT = (
-    "Summarize this user request as a 4-6 word chat title. No quotes, no "
-    "punctuation at the end, sentence case. Just the title."
+    "Summarize this user request as a 4-6 word chat title, written in the "
+    "same language as the request. No quotes, no punctuation at the end, "
+    "sentence case. Just the title."
 )
+
+LANGUAGE_NAMES = {
+    "cs": "Czech", "da": "Danish", "de": "German", "el": "Greek",
+    "en": "English", "es": "Spanish", "fi": "Finnish", "fr": "French",
+    "hu": "Hungarian", "it": "Italian", "ja": "Japanese", "ko": "Korean",
+    "nb": "Norwegian", "nl": "Dutch", "pl": "Polish", "pt": "Portuguese",
+    "ro": "Romanian", "ru": "Russian", "sk": "Slovak", "sv": "Swedish",
+    "tr": "Turkish", "uk": "Ukrainian", "zh": "Chinese",
+}
+
+
+def _language_label(hass: Any) -> str | None:
+    """'Hungarian (hu)' from hass.config.language, or None when unset."""
+    language = getattr(getattr(hass, "config", None), "language", None)
+    if not language:
+        return None
+    name = LANGUAGE_NAMES.get(language.split("-")[0].lower())
+    return f"{name} ({language})" if name else language
+
+
+def language_hint(hass: Any) -> str | None:
+    """Stable per-install hint so replies follow the user's language."""
+    label = _language_label(hass)
+    if not label:
+        return None
+    return (
+        "Reply in the language of the user's latest message. If unclear, "
+        f"use the Home Assistant UI language: {label}."
+    )
+
+
+def _title_system(hass: Any) -> str:
+    label = _language_label(hass)
+    if not label:
+        return TITLE_PROMPT
+    return f"{TITLE_PROMPT} If the language is unclear, use {label}."
 
 
 # Event types yielded by stream_chat
@@ -200,7 +237,7 @@ class ClaudeClient:
                 # Haiku 5.5 thinks by default — with 30 tokens that could
                 # leave nothing for the title.
                 thinking={"type": "disabled"},
-                system=TITLE_PROMPT,
+                system=_title_system(getattr(getattr(self, "_tools", None), "hass", None)),
                 messages=[{"role": "user", "content": user_text[:500]}],
             )
             if on_usage is not None and getattr(resp, "usage", None) is not None:
@@ -252,6 +289,10 @@ class ClaudeClient:
                 "cache_control": {"type": "ephemeral"},
             }
         ]
+        # Stable per install, so it sits right after the cached block.
+        hint = language_hint(self._tools.hass)
+        if hint:
+            system_blocks.append({"type": "text", "text": hint})
         state_block = _session_state_block(self._tools.store, session_id)
         if state_block:
             system_blocks.append({"type": "text", "text": state_block})
