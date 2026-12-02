@@ -133,3 +133,19 @@ async def test_reject_change(hass, hass_ws_client, configured_entry):
     changes = store.get_or_raise(session.id).pending_changes
     assert len(changes) == 1
     assert changes[0].status == "rejected"
+
+
+async def test_commands_require_admin(hass, hass_ws_client, configured_entry, hass_read_only_access_token):
+    """The panel is admin-only — so are the commands behind it."""
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    for msg in (
+        {"type": "claude_chat/list_sessions"},
+        {"type": "claude_chat/create_session"},
+        {"type": "claude_chat/send_message", "session_id": "x", "text": "hi"},
+        {"type": "claude_chat/approve_change", "session_id": "x", "change_id": "y"},
+        {"type": "claude_chat/revert_change", "session_id": "x", "change_id": "y"},
+        {"type": "claude_chat/subscribe_stream", "session_id": "x"},
+    ):
+        await client.send_json_auto_id(msg)
+        res = await client.receive_json()
+        assert not res["success"] and res["error"]["code"] == "unauthorized", msg

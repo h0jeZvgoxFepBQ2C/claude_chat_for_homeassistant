@@ -7,7 +7,12 @@ from homeassistant.core import Context
 from homeassistant.helpers import llm
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.claude_chat.const import CONF_API_KEY, CONF_MCP_ENABLED, DOMAIN
+from custom_components.claude_chat.const import (
+    CONF_API_KEY,
+    CONF_MCP_ALLOW_APPLY,
+    CONF_MCP_ENABLED,
+    DOMAIN,
+)
 from custom_components.claude_chat.mcp_api import API_ID, MCP_SESSION_PREFIX
 from custom_components.claude_chat.tools import TOOL_DEFINITIONS
 
@@ -22,8 +27,8 @@ async def _setup(hass, **options):
 
 @pytest.fixture
 async def configured_entry(hass, fake_anthropic):  # noqa: ARG001 — overrides conftest's
-    """MCP-only setup: no API key, MCP switched on."""
-    return await _setup(hass, **{CONF_MCP_ENABLED: True})
+    """MCP-only setup: no API key, MCP on, applying from MCP allowed."""
+    return await _setup(hass, **{CONF_MCP_ENABLED: True, CONF_MCP_ALLOW_APPLY: True})
 
 
 def _ctx(user_id=None):
@@ -154,3 +159,21 @@ async def test_no_tools_for_non_admin_or_anonymous(hass, configured_entry, hass_
         hass, llm.ToolInput(tool_name="apply_change", tool_args={"change_id": "x"}), _ctx(hass_read_only_user.id)
     )
     assert "admin" in result.data["error"]
+
+
+async def test_apply_change_off_by_default(hass, fake_anthropic, hass_admin_user):  # noqa: ARG001
+    entry = await _setup(hass, **{CONF_MCP_ENABLED: True})
+    api = await _api(hass, hass_admin_user.id)
+    names = {t.name for t in api.tools}
+    assert "apply_change" not in names
+    assert {"list_pending_changes", "reject_change", "propose_entity_update"} <= names
+
+    # A client holding a stale tool list still can't apply.
+    from custom_components.claude_chat.mcp_api import MCP_ONLY_TOOLS, _ClaudeChatTool
+
+    tool = _ClaudeChatTool(next(d for d in MCP_ONLY_TOOLS if d["name"] == "apply_change"))
+    result = await tool.async_call(
+        hass, llm.ToolInput(tool_name="apply_change", tool_args={"change_id": "x"}), _ctx(hass_admin_user.id)
+    )
+    assert "panel" in result.data["error"]
+    assert entry.options.get(CONF_MCP_ALLOW_APPLY) is None

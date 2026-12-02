@@ -7,10 +7,12 @@
         "data": {
           "api_key": "API-Key (mit MCP optional)",
           "model": "Standardmodell",
-          "mcp_enabled": "Tools über MCP anbieten (claude.ai, Claude Desktop)"
+          "mcp_enabled": "Tools über MCP anbieten (claude.ai, Claude Desktop)",
+          "mcp_allow_apply": "MCP-Clients dürfen Änderungen selbst anwenden (apply_change)"
         },
         "data_description": {
-          "mcp_enabled": "Registriert die Tools als LLM-API „Claude Chat (full access)“. Die HA-Integration „Model Context Protocol Server“ stellt sie MCP-Clients bereit (nur für Admins). Änderungen werden weiterhin nur vorgeschlagen und brauchen deine Freigabe."
+          "mcp_enabled": "Registriert die Tools als LLM-API „Claude Chat (full access)“. Die HA-Integration „Model Context Protocol Server“ stellt sie MCP-Clients bereit (nur für Admins). Änderungen werden weiterhin nur vorgeschlagen und brauchen deine Freigabe.",
+          "mcp_allow_apply": "Aus (empfohlen): Änderungen aus claude.ai werden nur im Claude-Chat-Panel angewendet, außerhalb der Reichweite des Modells. An: Claude kann sie nach Rückfrage anwenden — Inhalte, die es liest (Dateien, Logs, Entitätsnamen), könnten es aber dazu verleiten; lass deinen MCP-Client daher vor jedem apply_change nachfragen."
         }
       }
     },
@@ -31,10 +33,12 @@
         "data": {
           "api_key": "API-Key (mit MCP optional)",
           "model": "Standardmodell",
-          "mcp_enabled": "Tools über MCP anbieten (claude.ai, Claude Desktop)"
+          "mcp_enabled": "Tools über MCP anbieten (claude.ai, Claude Desktop)",
+          "mcp_allow_apply": "MCP-Clients dürfen Änderungen selbst anwenden (apply_change)"
         },
         "data_description": {
-          "mcp_enabled": "Registriert die Tools als LLM-API „Claude Chat (full access)“. Danach die HA-Integration „Model Context Protocol Server“ hinzufügen und sie dort auswählen. Nur für Admins."
+          "mcp_enabled": "Registriert die Tools als LLM-API „Claude Chat (full access)“. Danach die HA-Integration „Model Context Protocol Server“ hinzufügen und sie dort auswählen. Nur für Admins.",
+          "mcp_allow_apply": "Aus (empfohlen): Änderungen aus claude.ai werden nur im Claude-Chat-Panel angewendet, außerhalb der Reichweite des Modells. An: Claude kann sie nach Rückfrage anwenden — Inhalte, die es liest (Dateien, Logs, Entitätsnamen), könnten es aber dazu verleiten; lass deinen MCP-Client daher vor jedem apply_change nachfragen."
         }
       }
     },

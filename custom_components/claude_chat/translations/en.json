@@ -7,10 +7,12 @@
         "data": {
           "api_key": "API key (optional with MCP)",
           "model": "Default model",
-          "mcp_enabled": "Offer the tools over MCP (claude.ai, Claude Desktop)"
+          "mcp_enabled": "Offer the tools over MCP (claude.ai, Claude Desktop)",
+          "mcp_allow_apply": "Let MCP clients apply changes themselves (apply_change)"
         },
         "data_description": {
-          "mcp_enabled": "Registers the tools as an LLM API named \"Claude Chat (full access)\". HA's Model Context Protocol Server integration serves it to MCP clients (admin users only). Changes are still staged and need your approval."
+          "mcp_enabled": "Registers the tools as an LLM API named \"Claude Chat (full access)\". HA's Model Context Protocol Server integration serves it to MCP clients (admin users only). Changes are still staged and need your approval.",
+          "mcp_allow_apply": "Off (recommended): changes proposed from claude.ai are applied only in the Claude Chat panel, out of reach of the model. On: Claude can apply them after asking you — but content it reads (files, logs, entity names) could try to trick it into applying something, so keep your MCP client asking before every apply_change."
         }
       }
     },
@@ -31,10 +33,12 @@
         "data": {
           "api_key": "API key (optional with MCP)",
           "model": "Default model",
-          "mcp_enabled": "Offer the tools over MCP (claude.ai, Claude Desktop)"
+          "mcp_enabled": "Offer the tools over MCP (claude.ai, Claude Desktop)",
+          "mcp_allow_apply": "Let MCP clients apply changes themselves (apply_change)"
         },
         "data_description": {
-          "mcp_enabled": "Registers the tools as an LLM API named \"Claude Chat (full access)\". Then add HA's Model Context Protocol Server integration and select it there. Admin users only."
+          "mcp_enabled": "Registers the tools as an LLM API named \"Claude Chat (full access)\". Then add HA's Model Context Protocol Server integration and select it there. Admin users only.",
+          "mcp_allow_apply": "Off (recommended): changes proposed from claude.ai are applied only in the Claude Chat panel, out of reach of the model. On: Claude can apply them after asking you — but content it reads (files, logs, entity names) could try to trick it into applying something, so keep your MCP client asking before every apply_change."
         }
       }
     },

@@ -8,6 +8,11 @@ CONF_MODEL = "model"
 # Serve our tools as an HA LLM API, so HA's MCP Server integration can hand
 # them to claude.ai / Claude Desktop (subscription instead of API key).
 CONF_MCP_ENABLED = "mcp_enabled"
+# Whether MCP clients may apply staged changes themselves (apply_change).
+# Off by default: then changes from claude.ai are only applied in the panel,
+# out of reach of the model — content Claude reads (files, logs, entity
+# names) could otherwise talk it into applying something.
+CONF_MCP_ALLOW_APPLY = "mcp_allow_apply"
 
 DEFAULT_MODEL = "claude-opus-5-5"
 

@@ -81,7 +81,7 @@ The panel chat calls Anthropic's API and needs an API key (billed per use). A Cl
 2. Add Home Assistant's built-in **Model Context Protocol Server** integration and select **Claude Chat (full access)** (or "All LLM APIs"). Only admin users can use it.
 3. In claude.ai → Settings → Connectors, add your Home Assistant MCP URL (`https://<your-home-assistant>/api/mcp`, must be reachable from the internet, e.g. via Home Assistant Cloud) and log in with your HA account.
 
-Claude then has the same tools as in the panel. Changes are still only staged: Claude asks you, then calls `apply_change` (claude.ai asks for permission before running write tools), or you approve them in the panel — they show up in a "claude.ai · ‹date›" chat.
+Claude then has the same tools as in the panel. Changes are only staged — you approve them in the panel, where they show up in a "claude.ai · ‹date›" chat. Optionally, **Let MCP clients apply changes themselves** lets Claude apply them after asking you (`apply_change`). It's off by default: content Claude reads (files, logs, entity names) could try to talk it into applying something, so if you turn it on, keep claude.ai asking before every `apply_change`.
 
 ## Limitations / not yet supported
 

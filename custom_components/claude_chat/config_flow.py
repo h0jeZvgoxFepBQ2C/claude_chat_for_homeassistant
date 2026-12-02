@@ -14,17 +14,25 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .const import CONF_API_KEY, CONF_MCP_ENABLED, CONF_MODEL, DEFAULT_MODEL, DOMAIN
+from .const import (
+    CONF_API_KEY,
+    CONF_MCP_ALLOW_APPLY,
+    CONF_MCP_ENABLED,
+    CONF_MODEL,
+    DEFAULT_MODEL,
+    DOMAIN,
+)
 
 _PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
-def _schema(api_key: str, model: str, mcp_enabled: bool) -> vol.Schema:
+def _schema(api_key: str, model: str, mcp_enabled: bool, allow_apply: bool) -> vol.Schema:
     return vol.Schema(
         {
             vol.Optional(CONF_API_KEY, default=api_key): _PASSWORD,
             vol.Optional(CONF_MODEL, default=model): str,
             vol.Optional(CONF_MCP_ENABLED, default=mcp_enabled): BooleanSelector(),
+            vol.Optional(CONF_MCP_ALLOW_APPLY, default=allow_apply): BooleanSelector(),
         }
     )
 
@@ -74,6 +82,7 @@ class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
                     options={
                         CONF_MODEL: user_input.get(CONF_MODEL, DEFAULT_MODEL),
                         CONF_MCP_ENABLED: bool(user_input.get(CONF_MCP_ENABLED)),
+                        CONF_MCP_ALLOW_APPLY: bool(user_input.get(CONF_MCP_ALLOW_APPLY)),
                     },
                 )
 
@@ -84,6 +93,7 @@ class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
                 defaults.get(CONF_API_KEY, ""),
                 defaults.get(CONF_MODEL, DEFAULT_MODEL),
                 bool(defaults.get(CONF_MCP_ENABLED, False)),
+                bool(defaults.get(CONF_MCP_ALLOW_APPLY, False)),
             ),
             errors=errors,
         )
@@ -117,6 +127,7 @@ class ClaudeChatOptionsFlow(OptionsFlow):
                         CONF_API_KEY: (user_input.get(CONF_API_KEY) or "").strip(),
                         CONF_MODEL: user_input.get(CONF_MODEL, DEFAULT_MODEL),
                         CONF_MCP_ENABLED: bool(user_input.get(CONF_MCP_ENABLED)),
+                        CONF_MCP_ALLOW_APPLY: bool(user_input.get(CONF_MCP_ALLOW_APPLY)),
                     },
                 )
 
@@ -128,6 +139,7 @@ class ClaudeChatOptionsFlow(OptionsFlow):
                 defaults.get(CONF_API_KEY, previous_key),
                 defaults.get(CONF_MODEL, opts.get(CONF_MODEL, DEFAULT_MODEL)),
                 bool(defaults.get(CONF_MCP_ENABLED, opts.get(CONF_MCP_ENABLED, False))),
+                bool(defaults.get(CONF_MCP_ALLOW_APPLY, opts.get(CONF_MCP_ALLOW_APPLY, False))),
             ),
             errors=errors,
         )

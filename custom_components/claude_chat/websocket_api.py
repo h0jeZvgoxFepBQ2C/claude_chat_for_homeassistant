@@ -84,6 +84,9 @@ async def _cancel_inflight(session_id: str) -> None:
             pass
 
 
+# Every command is admin-only (require_admin): the panel is admin-only, but
+# the commands could otherwise be called directly by any logged-in user —
+# and they run tools with full access to the configuration.
 def async_register_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list_sessions)
     websocket_api.async_register_command(hass, ws_get_session)
@@ -130,6 +133,7 @@ def _serialize_session(session) -> dict[str, Any]:
     }
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "claude_chat/list_sessions"})
 @websocket_api.async_response
 async def ws_list_sessions(
@@ -141,6 +145,7 @@ async def ws_list_sessions(
     connection.send_result(msg["id"], {"sessions": _store(hass).list_sessions()})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/get_session",
@@ -158,6 +163,7 @@ async def ws_get_session(
     connection.send_result(msg["id"], _serialize_session(session))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/create_session",
@@ -172,6 +178,7 @@ async def ws_create_session(
     connection.send_result(msg["id"], _serialize_session(session))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/delete_session",
@@ -190,6 +197,7 @@ async def ws_delete_session(
     connection.send_result(msg["id"], {"ok": True})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/rename_session",
@@ -214,6 +222,7 @@ _IMAGE_SCHEMA = vol.Schema(
 )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/send_message",
@@ -353,6 +362,7 @@ async def ws_send_message(
     _inflight[session.id] = task
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/subscribe_stream",
@@ -370,6 +380,7 @@ def ws_subscribe_stream(
         state.add(connection, msg["id"], replay=True)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "claude_chat/list_models"})
 @websocket_api.async_response
 async def ws_list_models(
@@ -386,6 +397,7 @@ async def ws_list_models(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "claude_chat/diagnostics"})
 @websocket_api.async_response
 async def ws_diagnostics(
@@ -418,6 +430,7 @@ async def ws_diagnostics(
     )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/abort",
@@ -435,6 +448,7 @@ async def ws_abort(
     connection.send_result(msg["id"], {"ok": True, "session": result})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/approve_change",
@@ -472,6 +486,7 @@ async def ws_approve_change(
     connection.send_result(msg["id"], {"ok": True, "result": result})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/reject_change",
@@ -489,6 +504,7 @@ async def ws_reject_change(
     connection.send_result(msg["id"], {"ok": True})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "claude_chat/revert_change",
