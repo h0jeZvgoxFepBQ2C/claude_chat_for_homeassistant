@@ -161,6 +161,12 @@ async def test_update_replaces_in_place(setup, hass):
     assert "pending_change_id" in result
     assert "pending_change_id" in result, result
     change = store.get_or_raise(sid).pending_changes[0]
+    # Changes-sidebar presentation.
+    assert change.display_title == "New"
+    assert {"label": "alias", "before": "Old", "after": "New"} in change.highlights
+    assert {"label": "trigger", "before": None, "after": "trigger (time)"} in change.highlights
+    assert change.diff_yaml.startswith("--- current\n+++ proposed\n")
+    assert "+alias: New" in change.diff_yaml
     apply_result = await tools.apply_pending_change(change)
     assert apply_result.get("ok"), apply_result
 

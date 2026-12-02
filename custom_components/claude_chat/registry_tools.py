@@ -17,6 +17,8 @@ from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import label_registry as lr
 
+from .change_summary import highlight
+from .change_summary import present as _present
 from .storage import PendingChange
 
 # registry → editable fields (JSON name → registry kwarg is identical).
@@ -341,6 +343,7 @@ class RegistryToolsMixin:
             diff=_format_diff(previous, changes),
             source_tool_use_id=tool_use_id,
         )
+        _present(change, device.name_by_user or device.name or device_id, old=previous, new=changes)
         return await self._stage(session_id, change)
 
     async def _tool_propose_registry_item(self, args, session_id, tool_use_id=None):
@@ -359,6 +362,7 @@ class RegistryToolsMixin:
         reg = _registry(self.hass, name)
         payload: dict[str, Any] = {"registry": name, "fields": fields}
         diff = None
+        previous: dict[str, Any] | None = None
         if action == "create":
             if not fields.get("name"):
                 return {"error": "create needs fields.name"}
@@ -392,6 +396,12 @@ class RegistryToolsMixin:
             diff=diff,
             source_tool_use_id=tool_use_id,
         )
+        item_name = str(payload.get("item_name") or fields.get("name") or name)
+        if previous is not None:
+            _present(change, item_name, old=previous, new=fields)
+        else:
+            verb = "New" if action == "create" else "Delete"
+            _present(change, item_name, items=[highlight(f"{verb} {name} '{item_name}'")])
         return await self._stage(session_id, change)
 
     async def _tool_propose_config_entry_action(self, args, session_id, tool_use_id=None):
@@ -417,6 +427,7 @@ class RegistryToolsMixin:
             },
             source_tool_use_id=tool_use_id,
         )
+        _present(change, entry.title, items=[highlight(f"{action.capitalize()} integration '{entry.title}'")])
         return await self._stage(session_id, change)
 
     async def _tool_propose_repair_ignore(self, args, session_id, tool_use_id=None):
@@ -436,6 +447,8 @@ class RegistryToolsMixin:
             },
             source_tool_use_id=tool_use_id,
         )
+        label = "Ignore repair" if ignore else "Stop ignoring repair"
+        _present(change, f"Repair: {change.payload['title']}", items=[highlight(label)])
         return await self._stage(session_id, change)
 
     # --- apply / revert ----------------------------------------------------

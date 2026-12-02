@@ -28,6 +28,8 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from . import change_summary
+from .change_summary import present as _present
 from .registry_tools import (
     REGISTRY_KINDS,
     REGISTRY_TOOL_DEFINITIONS,
@@ -1044,6 +1046,13 @@ class ToolRegistry(RegistryToolsMixin):
             diff=diff,
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change,
+            _dashboard_title(url_path, info, current_config),
+            old=current_config,
+            new=new_config,
+            name_for=self._entity_name,
+        )
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1068,7 +1077,7 @@ class ToolRegistry(RegistryToolsMixin):
 
         current = await self._load_dashboard_config(url_path) or {}
         views = list(current.get("views", []))
-        idx, _ = _find_view(views, view_path)
+        idx, old_view = _find_view(views, view_path)
         if idx is None:
             return {"error": f"View not found: {view_path!r}", "available_views": _dashboard_summary(current)}
 
@@ -1091,6 +1100,14 @@ class ToolRegistry(RegistryToolsMixin):
             diff=diff,
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change,
+            f"{_dashboard_title(url_path, info, current)} › {_view_title(new_view, old_view, idx)}",
+            old=old_view,
+            new=new_view,
+            name_for=self._entity_name,
+        )
+        change.diff_yaml = change_summary.yaml_diff(current, new_full_config)
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1342,6 +1359,8 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(config, "New automation")
+        _present(change, name, items=[change_summary.highlight(f"New automation '{name}'")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1378,6 +1397,10 @@ class ToolRegistry(RegistryToolsMixin):
             diff=diff,
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change, _item_name(new_config, automation_id), old=existing, new=new_config,
+            name_for=self._entity_name,
+        )
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1409,6 +1432,8 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(existing, automation_id)
+        _present(change, name, items=[change_summary.highlight(f"Delete automation '{name}'")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1474,6 +1499,8 @@ class ToolRegistry(RegistryToolsMixin):
             payload={"scene_id": scene_id, "config": config, "yaml": _yaml_dump(config)},
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(config, scene_id)
+        _present(change, name, items=[change_summary.highlight(f"New scene '{name}'")])
         return await self._stage(session_id, change)
 
     async def _tool_propose_scene_update(
@@ -1495,6 +1522,10 @@ class ToolRegistry(RegistryToolsMixin):
             diff=_format_diff(existing, config),
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change, _item_name(config, scene_id), old=existing, new=config,
+            name_for=self._entity_name,
+        )
         return await self._stage(session_id, change)
 
     async def _tool_propose_scene_delete(
@@ -1511,6 +1542,8 @@ class ToolRegistry(RegistryToolsMixin):
             payload={"scene_id": scene_id, "yaml": _yaml_dump(existing)},
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(existing, scene_id)
+        _present(change, name, items=[change_summary.highlight(f"Delete scene '{name}'")])
         return await self._stage(session_id, change)
 
     # --- system log ----------------------------------------------------------
@@ -1660,6 +1693,12 @@ class ToolRegistry(RegistryToolsMixin):
             diff=_format_diff(previous, changes),
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change,
+            self._entity_name(entity_id) or entry.name or entry.original_name or entity_id,
+            old=previous,
+            new=changes,
+        )
         return await self._stage(session_id, change)
 
     async def _tool_propose_entity_remove(
@@ -1696,6 +1735,8 @@ class ToolRegistry(RegistryToolsMixin):
             },
             source_tool_use_id=tool_use_id,
         )
+        name = entry.name or entry.original_name or entity_id
+        _present(change, name, items=[change_summary.highlight(f"Remove entity '{entity_id}'")])
         return await self._stage(session_id, change)
 
     async def _stage(self, session_id: str, change: PendingChange) -> dict[str, Any]:
@@ -1757,6 +1798,8 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(config, script_id)
+        _present(change, name, items=[change_summary.highlight(f"New script '{name}'")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1785,6 +1828,10 @@ class ToolRegistry(RegistryToolsMixin):
             diff=diff,
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change, _item_name(new_config, script_id), old=scripts[script_id], new=new_config,
+            name_for=self._entity_name,
+        )
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1810,6 +1857,8 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(scripts[script_id], script_id)
+        _present(change, name, items=[change_summary.highlight(f"Delete script '{name}'")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1894,6 +1943,8 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(config, domain)
+        _present(change, name, items=[change_summary.highlight(f"New {domain} helper '{name}'")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1925,6 +1976,7 @@ class ToolRegistry(RegistryToolsMixin):
             diff=_format_diff(existing, new_item),
             source_tool_use_id=tool_use_id,
         )
+        _present(change, _item_name(new_item, entity_id), old=existing, new=new_item)
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -1948,6 +2000,8 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        name = _item_name(existing, entity_id)
+        _present(change, name, items=[change_summary.highlight(f"Delete helper '{name}'")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -2064,6 +2118,13 @@ class ToolRegistry(RegistryToolsMixin):
             diff=diff,
             source_tool_use_id=tool_use_id,
         )
+        # A plain text file: its text diff is the readable diff already.
+        _present(
+            change,
+            f"www/{rel}",
+            items=[change_summary.highlight(f"Overwrite www/{rel}" if diff is not None else f"New file www/{rel}")],
+        )
+        change.diff_yaml = diff
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -2106,6 +2167,7 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        _present(change, f"Dashboard resource {url}", items=[change_summary.highlight("New resource", None, f"{url} ({res_type})")])
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -2168,6 +2230,15 @@ class ToolRegistry(RegistryToolsMixin):
             diff=None,
             source_tool_use_id=tool_use_id,
         )
+        _present(
+            change,
+            f"{domain}.{service}",
+            items=[
+                change_summary.highlight(f"{key} · {field}", None, change_summary.fmt(value))
+                for key in ("target", "service_data")
+                for field, value in change.payload[key].items()
+            ][: change_summary.MAX_HIGHLIGHTS],
+        )
         await self._add_pending_supersede(session_id, change)
         return {
             "pending_change_id": change.id,
@@ -2176,6 +2247,10 @@ class ToolRegistry(RegistryToolsMixin):
         }
 
     # --- helpers ---------------------------------------------------------
+
+    def _entity_name(self, entity_id: str) -> str | None:
+        state = self.hass.states.get(entity_id)
+        return state.name if state is not None else None
 
     def _lovelace_dashboards(self) -> dict[str, dict[str, Any]]:
         """Return {url_path: {title, mode, store}} for every dashboard."""
@@ -2757,6 +2832,33 @@ def _format_diff(old: Any, new: Any) -> str:
     return "".join(
         difflib.unified_diff(old_text, new_text, fromfile="current", tofile="proposed")
     )
+
+
+def _item_name(config: Any, fallback: str) -> str:
+    """alias / name of an automation, script, scene or helper config."""
+    if isinstance(config, dict):
+        for key in ("alias", "name"):
+            if config.get(key):
+                return str(config[key])
+    return str(fallback)
+
+
+def _dashboard_title(url_path: str, info: dict[str, Any], config: dict[str, Any] | None) -> str:
+    """The dashboard's name as the sidebar shows it, not its url_path.
+
+    The default dashboard has no registry entry; its config may carry a
+    title, otherwise HA calls it "Overview".
+    """
+    if url_path == "lovelace":
+        return (config or {}).get("title") or info.get("title") or "Overview"
+    return info.get("title") or url_path
+
+
+def _view_title(new_view: Any, old_view: Any, idx: int) -> str:
+    for view in (new_view, old_view):
+        if isinstance(view, dict) and (view.get("title") or view.get("path")):
+            return str(view.get("title") or view.get("path"))
+    return f"View {idx + 1}"
 
 
 def _yaml_dump(data: Any) -> str:

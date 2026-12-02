@@ -46,6 +46,13 @@ class PendingChange:
     # (ToolRegistry.apply_pending_change), consumed by revert_change. None
     # for changes that can't be undone (service calls, entity removal).
     undo: dict[str, Any] | None = None
+    # Readable presentation for the panel's Changes sidebar (change_summary.py).
+    # None on changes stored by older releases.
+    display_title: str | None = None
+    # [{"label": str, "before": str | None, "after": str | None}, …]
+    highlights: list[dict[str, Any]] | None = None
+    # Unified diff of the YAML dumps of old vs new config.
+    diff_yaml: str | None = None
 
 
 @dataclass
