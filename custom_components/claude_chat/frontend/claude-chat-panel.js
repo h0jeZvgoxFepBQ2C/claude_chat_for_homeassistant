@@ -297,125 +297,174 @@ const STYLES = `
     color: var(--primary-text-color);
   }
 
-  /* ===== Pending changes ===== */
-  .pending-card {
-    align-self: stretch;
-    border: 1px solid var(--warning-color, #ff9800);
-    border-radius: 8px;
-    padding: 16px;
-    background: var(--card-background-color);
+  /* ===== Changes: tokens shared by the sidebar and the chips ===== */
+  :host {
+    position: relative;
+    container-type: inline-size;
+    --cc-open: var(--warning-color, #ff9800);
+    --cc-ok: var(--success-color, #4caf50);
+    --cc-err: var(--error-color, #db4437);
+    /* Mixed toward the text colour: darker on light themes, lighter on dark
+       ones, so amber/green text stays readable on its soft background. */
+    --cc-open-ink: color-mix(in srgb, var(--cc-open) 62%, var(--primary-text-color));
+    --cc-ok-ink: color-mix(in srgb, var(--cc-ok) 70%, var(--primary-text-color));
+    --cc-err-ink: color-mix(in srgb, var(--cc-err) 75%, var(--primary-text-color));
+    --cc-open-soft: color-mix(in srgb, var(--cc-open) 16%, transparent);
+    --cc-ok-soft: color-mix(in srgb, var(--cc-ok) 16%, transparent);
+    --cc-mute-soft: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+    --cc-code: color-mix(in srgb, var(--primary-text-color) 4%, var(--card-background-color));
+    --cc-add: color-mix(in srgb, var(--cc-ok) 13%, transparent);
+    --cc-del: color-mix(in srgb, var(--cc-err) 12%, transparent);
+    --cc-addw: color-mix(in srgb, var(--cc-ok) 36%, transparent);
+    --cc-delw: color-mix(in srgb, var(--cc-err) 32%, transparent);
+    --cc-hover: rgba(127,127,127,0.12);
+    --cc-mono: var(--code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
   }
-  .pending-card h3 {
-    margin: 0 0 8px;
-    font-size: 14px;
-    color: var(--warning-color, #ff9800);
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .ch-ico {
+    width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+    display: grid; place-items: center;
   }
-  .pending-card p { margin: 0 0 12px; font-size: 13px; }
-  .diff {
-    background: var(--code-editor-background-color, #1e1e1e);
-    color: #d4d4d4;
-    padding: 12px;
-    border-radius: 6px;
-    font-family: var(--code-font-family, monospace);
-    font-size: 12px;
-    max-height: 320px;
-    overflow: auto;
-    margin-bottom: 12px;
-    white-space: pre;
-  }
-  .diff .add { color: #4ec9b0; }
-  .diff .del { color: #f48771; }
-  .diff .hunk { color: #569cd6; }
-  .service-payload {
-    background: var(--code-editor-background-color, #1e1e1e);
-    color: #d4d4d4;
-    padding: 10px;
-    border-radius: 6px;
-    font-family: var(--code-font-family, monospace);
-    font-size: 12px;
-    margin-bottom: 12px;
-    white-space: pre-wrap;
-  }
-  .pending-card .actions { display: flex; gap: 8px; }
-  .pending-card .actions button {
-    /* Suppress iOS WebView's 300ms tap-delay and double-tap zoom so
-       Apply / Reject feel instant on touch devices. */
+  .ch-ico svg { width: 18px; height: 18px; fill: currentColor; }
+  .st-open { background: var(--cc-open-soft); color: var(--cc-open-ink); }
+  .st-accepted { background: var(--cc-ok-soft); color: var(--cc-ok-ink); }
+  .st-rejected, .st-reverted, .st-superseded { background: var(--cc-mute-soft); color: var(--secondary-text-color); }
+  .stat { font: 12px var(--cc-mono); white-space: nowrap; }
+  .stat .p { color: var(--cc-ok-ink); }
+  .stat .m { color: var(--cc-err-ink); }
+  .pill { font-size: 11px; font-weight: 500; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+
+  /* ===== Change chips in the chat ===== */
+  .chip {
+    align-self: flex-start; display: flex; align-items: center; gap: 10px;
+    max-width: min(560px, 100%); padding: 8px 12px; cursor: pointer;
+    border: 1px solid var(--divider-color); border-radius: 12px;
+    background: var(--card-background-color); color: inherit; font: inherit; text-align: left;
     touch-action: manipulation;
-    min-height: 40px; /* easier mobile tap target */
   }
-  .pending-card .reject, .review-footer .reject {
-    background: transparent;
-    color: var(--primary-text-color);
-    border: 1px solid var(--divider-color);
-    padding: 8px 14px;
-    border-radius: 6px;
-    cursor: pointer;
+  .chip:hover { border-color: var(--primary-color); }
+  .chip.sel { border-color: var(--primary-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 18%, transparent); }
+  .chip-text { min-width: 0; flex: 1; }
+  .chip-text b { display: block; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip-text span { display: block; font-size: 12px; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip.st-done-rejected .chip-text b { text-decoration: line-through; color: var(--secondary-text-color); }
+  .chip.flash { animation: chip-flash 1.2s; }
+  @keyframes chip-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--primary-color); } 100% { box-shadow: none; } }
+  @media (prefers-reduced-motion: reduce) { .chip.flash { animation: none; } }
+
+  /* ===== Changes sidebar =====
+     Desktop: a permanent third column next to the chat (like HA's own
+     sidebars). Phone: a bottom sheet opened from the bar above the composer
+     or from a chip. */
+  .changes { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--card-background-color); }
+  :host(:not([narrow])) .list-page { flex-basis: 300px; }
+  :host(:not([narrow])) .changes { flex: 0 0 380px; border-left: 1px solid var(--divider-color); }
+  :host(:not([narrow])) #changes-close, :host(:not([narrow])) .grab { display: none; }
+  #list-toggle { display: none; }
+  /* Not enough room for list + chat + sidebar: the chat list steps aside and
+     a button in the chat header shows it as an overlay. */
+  @container (max-width: 1120px) {
+    :host(:not([narrow])) .list-page { display: none; }
+    :host(:not([narrow])) #list-toggle { display: grid; }
+    :host(:not([narrow])[data-list-open]) .list-page {
+      display: flex; position: absolute; left: 0; top: 0; bottom: 0; width: 300px; z-index: 20;
+      background: var(--primary-background-color); box-shadow: 4px 0 24px rgba(0,0,0,0.25);
+    }
   }
-  .pending-card.superseded {
-    border-color: var(--divider-color);
-    opacity: 0.6;
+  :host([narrow]) .changes { display: none; }
+  :host([narrow][data-sheet][data-view="chat"]) .changes {
+    display: flex; position: absolute; left: 0; right: 0; bottom: 0; height: 72%; z-index: 30;
+    border-radius: 16px 16px 0 0; overflow: hidden; box-shadow: 0 -8px 30px rgba(0,0,0,0.3);
   }
-  .pending-card.superseded h3 {
-    color: var(--secondary-text-color);
+  .sheet-scrim { display: none; }
+  :host([narrow][data-sheet][data-view="chat"]) .sheet-scrim {
+    display: block; position: absolute; inset: 0; z-index: 29; background: rgba(0,0,0,0.32);
   }
-  .pending-card.superseded .actions { display: none; }
-  .pending-card .superseded-label {
-    font-size: 12px;
-    color: var(--secondary-text-color);
-    font-style: italic;
-    margin-top: 4px;
+  .grab { width: 40px; height: 4px; border-radius: 2px; background: var(--divider-color); margin: 8px auto 0; flex-shrink: 0; }
+  .changes .toolbar { background: var(--card-background-color); color: var(--primary-text-color); }
+  .changes .toolbar-title { font-size: 17px; line-height: 1.3; }
+  .ch-tabs { display: flex; align-items: center; gap: 6px; padding: 12px 12px 2px; flex-shrink: 0; }
+  .ch-tabs .tab {
+    border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color);
+    border-radius: 16px; padding: 4px 12px; font: 500 13px var(--paper-font-body1_-_font-family, "Roboto", sans-serif); cursor: pointer;
   }
-  /* Inline cards: cap the body so long diffs don't swamp the chat; the full
-     change is in the review side panel. */
-  .messages .change-body { position: relative; max-height: 200px; overflow: hidden; margin-bottom: 12px; }
-  .messages .change-body > * { margin-bottom: 0; }
-  .messages .change-body .diff { max-height: none; }
-  .messages .change-body.clipped::after {
-    content: ""; position: absolute; inset: auto 0 0 0; height: 56px; pointer-events: none;
-    background: linear-gradient(transparent, var(--fade-bg, var(--card-background-color)));
+  .ch-tabs .tab[aria-pressed="true"] { background: var(--primary-text-color); color: var(--card-background-color); border-color: var(--primary-text-color); }
+  .ch-tabs .apply-all { margin-left: auto; }
+  .ch-items { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 8px; }
+  .ch-item { border: 1px solid var(--divider-color); border-radius: 12px; background: var(--card-background-color); flex-shrink: 0; }
+  .ch-item.sel { border-color: var(--primary-color); }
+  .ch-head {
+    display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 10px 12px;
+    border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 12px;
   }
-  .messages .change-body.clipped.openable { cursor: pointer; }
-  .pending-card .actions { flex-wrap: wrap; }
-  .pending-card .review-link { margin-left: auto; white-space: nowrap; }
-  .pending-card.accepted, .pending-card.rejected, .pending-card.reverted { --fade-bg: var(--secondary-background-color); }
-  .pending-card.accepted {
-    border-color: var(--success-color, #4caf50);
-    background: var(--secondary-background-color);
+  .ch-head:hover { background: var(--cc-hover); }
+  .ch-item.sel .ch-head { border-radius: 12px 12px 0 0; }
+  .ch-text { flex: 1; min-width: 0; }
+  .ch-text b { display: block; font-size: 14px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+  .ch-text span { font-size: 12px; color: var(--secondary-text-color); }
+  .ch-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+  .ch-det { border-top: 1px solid var(--divider-color); padding: 10px 12px 0; }
+  .ch-summary { margin: 0 0 10px; font-size: 13px; color: var(--secondary-text-color); line-height: 1.45; }
+  .what { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+  .what li { margin: 3px 0; overflow-wrap: anywhere; }
+  .what code { font: 12px var(--cc-mono); background: var(--cc-code); border: 1px solid var(--divider-color); border-radius: 4px; padding: 0 4px; }
+  .what .arr { color: var(--secondary-text-color); }
+  .mode { display: flex; gap: 4px; margin-bottom: 6px; }
+  .mode button {
+    border: 0; background: none; color: var(--secondary-text-color); cursor: pointer;
+    font: 500 12px var(--paper-font-body1_-_font-family, "Roboto", sans-serif); padding: 3px 8px; border-radius: 6px;
   }
-  .pending-card.accepted h3 {
-    color: var(--success-color, #4caf50);
+  .mode button[aria-pressed="true"] { background: var(--cc-hover); color: var(--primary-text-color); }
+  .diff {
+    background: var(--cc-code); color: var(--primary-text-color); border: 1px solid var(--divider-color);
+    border-radius: 8px; font: 12px/1.6 var(--cc-mono); overflow-x: auto;
   }
-  .pending-card.accepted .actions { display: none; }
-  .pending-card.rejected {
-    border-color: var(--divider-color);
-    background: var(--secondary-background-color);
-    opacity: 0.7;
+  .diff-lines { min-width: max-content; }
+  .ln { display: grid; grid-template-columns: 22px 1fr; white-space: pre; padding-right: 10px; }
+  .ln i { font-style: normal; color: var(--secondary-text-color); text-align: center; user-select: none; }
+  .ln.a { background: var(--cc-add); }
+  .ln.d { background: var(--cc-del); }
+  .ln.a i { color: var(--cc-ok-ink); }
+  .ln.d i { color: var(--cc-err-ink); }
+  .ln mark { border-radius: 3px; padding: 0 1px; color: inherit; }
+  .ln.a mark { background: var(--cc-addw); }
+  .ln.d mark { background: var(--cc-delw); }
+  .fold, .gap {
+    display: block; width: 100%; border: 0; text-align: left; padding: 3px 10px;
+    font: 12px var(--paper-font-body1_-_font-family, "Roboto", sans-serif);
+    background: var(--cc-hover);
   }
-  .pending-card.rejected h3 {
-    color: var(--secondary-text-color);
-    text-decoration: line-through;
+  .fold { color: var(--primary-color); cursor: pointer; }
+  .fold:hover { text-decoration: underline; }
+  .gap { color: var(--secondary-text-color); }
+  .ch-foot {
+    /* Sticks to the bottom of .ch-items (whose 12px bottom padding it
+       covers) so Apply stays in reach below a long diff. */
+    position: sticky; bottom: -12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin: 10px -12px 0; padding: 10px 12px; border-radius: 0 0 12px 12px;
+    background: var(--card-background-color); border-top: 1px solid var(--divider-color);
   }
-  .pending-card.rejected .actions { display: none; }
-  .pending-card.reverted {
-    border-color: var(--divider-color);
-    background: var(--secondary-background-color);
-    opacity: 0.7;
+  .ch-foot .btn {
+    font: 500 13px var(--paper-font-body1_-_font-family, "Roboto", sans-serif); border-radius: 18px; padding: 7px 16px;
+    min-height: 36px; cursor: pointer; touch-action: manipulation;
+    border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color);
   }
-  .pending-card.reverted h3 { color: var(--secondary-text-color); }
-  .pending-card.reverted .actions { display: none; }
-  .pending-card .undo-actions { margin-top: 8px; }
-  .pending-card .undo {
-    background: transparent;
-    color: var(--primary-text-color);
-    border: 1px solid var(--divider-color);
-    padding: 6px 12px;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 13px;
+  .ch-foot .btn.ok { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .ch-foot .btn:disabled { opacity: 0.5; cursor: default; }
+  .ch-foot .jump { margin-left: auto; }
+  .ch-empty { color: var(--secondary-text-color); font-size: 13px; text-align: center; padding: 32px 12px; line-height: 1.5; }
+  .changes-bar {
+    display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; padding: 9px 12px;
+    border: 0; border-radius: 12px; cursor: pointer; text-align: left; touch-action: manipulation;
+    background: var(--cc-open-soft); color: var(--cc-open-ink);
+    font: 500 13px var(--paper-font-body1_-_font-family, "Roboto", sans-serif);
   }
+  .changes-bar span { margin-left: auto; text-decoration: underline; }
+  .changes-bar[hidden], :host(:not([narrow])) .changes-bar { display: none; }
+  .service-payload {
+    background: var(--cc-code); color: var(--primary-text-color); border: 1px solid var(--divider-color);
+    padding: 10px; border-radius: 8px; font: 12px/1.5 var(--cc-mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  button.link { background: none; border: 0; color: var(--primary-color); cursor: pointer; font: inherit; font-weight: 500; padding: 4px 6px; }
 
   .stream-notice { align-self: center; font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
   .user-actions { display: flex; gap: 4px; justify-content: flex-end; margin-top: 2px; font-size: 12px; opacity: 0.75; }
@@ -425,81 +474,6 @@ const STYLES = `
     padding: 6px 10px; border-radius: 8px; background: var(--secondary-background-color);
   }
   .editing-bar button { margin-left: auto; }
-
-  /* ===== Pending-approvals tray ===== */
-  .pending-tray { position: relative; }
-  .pending-tray:empty { display: none; }
-  .tray-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .tray-count { color: var(--warning-color, #ff9800); font-weight: 500; }
-  .tray-head .apply-all { margin-left: auto; }
-  button.link { background: none; border: 0; color: var(--primary-color); cursor: pointer; font: inherit; font-weight: 500; padding: 4px 6px; }
-  .tray-row { display: flex; gap: 10px; overflow-x: auto; padding: 8px 0 2px; scroll-snap-type: x proximity; }
-  .tray-card {
-    flex: 0 0 168px; scroll-snap-align: start; position: relative; cursor: pointer;
-    background: var(--card-background-color); border: 1px solid var(--divider-color);
-    border-radius: 10px; overflow: hidden;
-  }
-  .tray-card:hover, .tray-card.selected, .tray-card:focus-visible { border-color: var(--primary-color); outline: none; }
-  .tray-thumb {
-    height: 58px; padding: 6px 8px; overflow: hidden; position: relative;
-    background: var(--secondary-background-color); border-bottom: 1px solid var(--divider-color);
-    font: 9.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-  .tray-thumb div { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-  .tray-thumb::after { content: ""; position: absolute; inset: auto 0 0 0; height: 18px; background: linear-gradient(transparent, var(--secondary-background-color)); }
-  .tray-thumb .add { color: #2e7d32; } .tray-thumb .del { color: #c62828; } .tray-thumb .hunk { color: #1976d2; }
-  .tray-meta { padding: 6px 8px 8px; }
-  .tray-kind { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tray-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tray-quick { position: absolute; top: 4px; right: 4px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
-  .tray-card:hover .tray-quick, .tray-card:focus-within .tray-quick { opacity: 1; }
-  @media (hover: none) { .tray-quick { opacity: 1; } }
-  .tray-quick button {
-    width: 24px; height: 24px; border-radius: 50%; cursor: pointer; font-size: 12px; padding: 0;
-    background: var(--card-background-color); border: 1px solid var(--divider-color);
-  }
-  .tray-quick .ok { color: #2e7d32; } .tray-quick .no { color: #c62828; }
-
-  /* ===== Review side panel =====
-     Desktop: a third column next to the chat (the chat shrinks, nothing is
-     covered). Phone: a full-screen page over the chat with a back arrow. */
-  .review { display: none; }
-  :host([data-review]) .review { display: flex; }
-  :host(:not([narrow])) .review {
-    flex: 0 0 480px; max-width: 45%;
-    border-left: 1px solid var(--divider-color); background: var(--card-background-color);
-  }
-  :host([narrow][data-review]) .list-page,
-  :host([narrow][data-review]) .main { display: none; }
-  /* Not enough room for list + chat + review: the chat list steps aside
-     while the review is open, so the chat keeps a usable width. */
-  :host { container-type: inline-size; }
-  @container (max-width: 1220px) {
-    :host(:not([narrow])[data-review]) .list-page { display: none; }
-  }
-  :host(:not([narrow])) #review-back,
-  :host([narrow]) #review-close { display: none; }
-  .review-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
-  .review-body p { margin: 0 0 12px; font-size: 14px; }
-  .review-body .diff { max-height: none; }
-  .review-footer {
-    flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    padding: 10px 16px; border-top: 1px solid var(--divider-color);
-    background: var(--card-background-color);
-  }
-  .review-footer button.primary, .review-footer .reject {
-    min-height: 40px; padding: 8px 16px; touch-action: manipulation;
-  }
-  .review-pager { margin-left: auto; display: flex; align-items: center; gap: 2px; font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; }
-  .review-pager button {
-    width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; padding: 0;
-    color: var(--primary-text-color); cursor: pointer; font-size: 20px; line-height: 1;
-  }
-  .review-pager button:hover:not(:disabled) { background: rgba(127,127,127,0.15); }
-  .review-pager button:disabled { opacity: .35; cursor: default; }
-  .pending-card.flash { animation: card-flash 1.2s; }
-  @keyframes card-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--primary-color); } 100% { box-shadow: none; } }
-  @media (prefers-reduced-motion: reduce) { .pending-card.flash { animation: none; } }
 
   /* ===== Composer ===== */
   .composer {
@@ -634,8 +608,6 @@ const STYLES = `
     .messages { padding: 14px; gap: 12px; }
     .message { max-width: 92%; padding: 10px 14px; }
     .tool-call { max-width: 100%; }
-    .pending-card { padding: 12px; }
-    .pending-card .actions { flex-wrap: wrap; }
     .composer { padding: 10px 14px; gap: 6px; }
     .composer textarea { font-size: 16px; /* prevent iOS zoom */ }
     .composer button.send,
@@ -671,23 +643,26 @@ class ClaudeChatPanel extends HTMLElement {
     this._streamSessionId = null;
     this._editingLast = false;
     try { this._effort = localStorage.getItem(EFFORT_STORAGE_KEY) || ""; } catch (_) { this._effort = ""; }
-    // Change shown in the review side panel (null = closed) and its index in
-    // the open-changes list, so after Apply/Reject the next one moves up.
-    this._reviewId = null;
-    this._reviewIndex = 0;
+    // Changes sidebar: expanded item (null = none), tab ("open" / "done",
+    // null = pick on next render), Diff/Before/After mode, unfolded context
+    // runs, and whether the next render should auto-expand the first item.
+    this._resetChangesState();
     // Bumped per stream subscription; events from older ones are dropped.
     this._streamToken = 0;
     this._sending = false;
     this._onKeydown = (e) => {
-      if (e.key === "Escape" && this._reviewId && !e.defaultPrevented) this._closeReview();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (this._sheetOpen) this._setSheet(false);
+      else if (this.hasAttribute("data-list-open")) this.removeAttribute("data-list-open");
     };
-    // Phone: the review page has its own history entry (same URL, state
+    // Phone: the bottom sheet has its own history entry (same URL, state
     // marker), so browser/hardware back closes it and stays in the chat.
-    this._reviewPushed = false;
+    this._sheetOpen = false;
+    this._sheetPushed = false;
     this._onPopstate = () => {
-      if (history.state?.claudeChatReview) return;
-      this._reviewPushed = false;
-      if (this._reviewId) this._closeReview();
+      if (history.state?.claudeChatSheet) return;
+      this._sheetPushed = false;
+      if (this._sheetOpen) this._setSheet(false);
     };
   }
 
@@ -718,9 +693,8 @@ class ClaudeChatPanel extends HTMLElement {
     if (narrow === this._narrow) return;
     this._narrow = narrow;
     this.toggleAttribute("narrow", narrow);
-    const label = reviewLabel(narrow);
-    this.shadowRoot.querySelectorAll(".review-link").forEach((b) => { b.textContent = label; });
-    this.shadowRoot.querySelectorAll(".change-body.openable").forEach((w) => { w.title = label; });
+    if (!narrow && this._sheetOpen) this._setSheet(false);
+    if (narrow) this.removeAttribute("data-list-open");
     this._maybeOpenLatest();
   }
   set route(value) {
@@ -843,7 +817,10 @@ class ClaudeChatPanel extends HTMLElement {
     // on server-side; we re-attach when the chat is opened again).
     if (this._isStreaming && this._streamSessionId !== id) this._finishStreaming();
     this._editingLast = false;
-    if (id !== this._activeSessionId) this._reviewId = null;
+    if (id !== this._activeSessionId) {
+      this._resetChangesState();
+      if (this._sheetOpen) this._setSheet(false);
+    }
     this._activeSessionId = id;
     const res = await this._send("claude_chat/get_session", { session_id: id });
     this._activeSession = res;
@@ -1076,7 +1053,15 @@ class ClaudeChatPanel extends HTMLElement {
         this._finishStreaming();
         // The user may have opened another chat while this one streamed.
         if (event.session.id === this._activeSessionId) {
+          const known = new Set((this._activeSession?.pending_changes || []).map((c) => c.id));
           this._activeSession = event.session;
+          // Freshly proposed changes: show the Open tab with the first new one.
+          const fresh = this._openPendingChanges().find((c) => !known.has(c.id));
+          if (fresh) {
+            this._sideTab = "open";
+            this._selChangeId = fresh.id;
+            this._diffMode = "diff";
+          }
           this._renderChat();
           this._renderHeader();
         }
@@ -1262,6 +1247,9 @@ class ClaudeChatPanel extends HTMLElement {
           <button class="icon-btn" id="back" aria-label="Back" title="Back">
             <svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
           </button>
+          <button class="icon-btn" id="list-toggle" aria-label="Chats" title="Chats">
+            <svg viewBox="0 0 24 24"><path d="M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16"/></svg>
+          </button>
           <div class="toolbar-title two-line" id="chat-title">New chat</div>
           <button class="icon-btn" id="chat-menu-btn" aria-label="More" aria-haspopup="menu">
             <svg viewBox="0 0 24 24"><path d="M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z"/></svg>
@@ -1270,8 +1258,8 @@ class ClaudeChatPanel extends HTMLElement {
         </div>
         <div id="hint-banner-slot"></div>
         <div class="messages" id="messages"></div>
+        <button class="changes-bar" id="changes-bar" hidden></button>
         <div class="composer">
-          <div class="pending-tray" id="pending-tray"></div>
           <div class="attachments" id="attachments"></div>
           <div class="composer-row">
             <button class="attach-btn" id="attach" title="Attach image">📎</button>
@@ -1285,27 +1273,35 @@ class ClaudeChatPanel extends HTMLElement {
           <input type="file" id="file-picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple style="display:none">
         </div>
       </section>
-      <section class="page review" id="review" aria-label="Review change">
+      <div class="sheet-scrim" id="sheet-scrim"></div>
+      <section class="changes" id="changes" aria-label="Changes in this chat">
+        <div class="grab"></div>
         <div class="toolbar">
-          <button class="icon-btn" id="review-back" aria-label="Back" title="Back">
-            <svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
-          </button>
-          <div class="toolbar-title two-line" id="review-title"></div>
-          <button class="icon-btn" id="review-close" aria-label="Close" title="Close">
+          <div class="toolbar-title">Changes<small>in this chat</small></div>
+          <button class="icon-btn" id="changes-close" aria-label="Close" title="Close">
             <svg viewBox="0 0 24 24"><path d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/></svg>
           </button>
         </div>
-        <div class="review-body" id="review-body"></div>
-        <div class="review-footer" id="review-footer"></div>
+        <div class="ch-tabs" id="changes-tabs"></div>
+        <div class="ch-items" id="changes-items"></div>
       </section>
     `;
     this.shadowRoot.querySelector("#new-chat").addEventListener("click", () =>
       this._navigate("/new")
     );
     this.shadowRoot.querySelector("#back").addEventListener("click", () => this._goBack());
-    for (const id of ["#review-back", "#review-close"]) {
-      this.shadowRoot.querySelector(id).addEventListener("click", () => this._closeReview());
-    }
+    this.shadowRoot.querySelector("#list-toggle").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleAttribute("data-list-open");
+    });
+    this.shadowRoot.querySelector("#changes-close").addEventListener("click", () => this._setSheet(false));
+    this.shadowRoot.querySelector("#sheet-scrim").addEventListener("click", () => this._setSheet(false));
+    this.shadowRoot.querySelector("#changes-bar").addEventListener("click", () => this._setSheet(true));
+    this.shadowRoot.querySelector("#changes").addEventListener("click", (e) => this._onChangesClick(e));
+    this.shadowRoot.querySelector("#messages").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip[data-change-id]");
+      if (chip) this._pickChange(chip.dataset.changeId, { fromChip: true });
+    });
     const menuBtn = this.shadowRoot.querySelector("#chat-menu-btn");
     menuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1314,6 +1310,10 @@ class ClaudeChatPanel extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => {
       for (const menu of this.shadowRoot.querySelectorAll(".overflow-menu")) {
         if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
+      }
+      // Overlay chat list (medium widths): any click outside it closes it.
+      if (this.hasAttribute("data-list-open") && !e.target.closest(".list-page")) {
+        this.removeAttribute("data-list-open");
       }
     });
     this.shadowRoot.querySelector(".composer .send").addEventListener("click", () =>
@@ -1348,6 +1348,7 @@ class ClaudeChatPanel extends HTMLElement {
     this._resizeObserver.observe(messages);
     this._renderListToolbar();
     this._applyView();
+    this._renderChanges();
 
     // Image attachments: paperclip, file picker, drag/drop, paste.
     const composer = this.shadowRoot.querySelector(".composer");
@@ -1487,7 +1488,7 @@ class ClaudeChatPanel extends HTMLElement {
   async _applyRoute() {
     if (!this._hass || !this.shadowRoot.firstChild) return;
     const id = this._routeSessionId();
-    if (id !== this._activeSessionId && this._reviewId) this._closeReview();
+    if (id !== this._activeSessionId && this._sheetOpen) this._setSheet(false);
     if (!id) {
       this._view = "list";
       this._applyView();
@@ -1504,6 +1505,7 @@ class ClaudeChatPanel extends HTMLElement {
       if (this._activeSessionId !== null || this._activeSession) {
         this._activeSessionId = null;
         this._activeSession = null;
+        this._resetChangesState();
         this._renderHeader();
         this._renderChat();
         this._restoreDraft();
@@ -1774,6 +1776,7 @@ class ClaudeChatPanel extends HTMLElement {
           this._deleteSession(s.id, s.title);
           return;
         }
+        this.removeAttribute("data-list-open");
         this._navigate(`/${s.id}`);
       });
       list.appendChild(row);
@@ -1784,7 +1787,7 @@ class ClaudeChatPanel extends HTMLElement {
     const messages = this.shadowRoot.querySelector("#messages");
     if (!messages) return;
     messages.innerHTML = "";
-    this._renderPendingTray();
+    this._renderChanges();
 
     if (!this._activeSession) {
       this._renderHeader();
@@ -1821,6 +1824,7 @@ class ClaudeChatPanel extends HTMLElement {
     const pendingById = {};
     const latestByTarget = {};
     for (const c of this._activeSession.pending_changes || []) {
+      c._rendered = false;
       pendingById[c.id] = c;
       latestByTarget[targetKeyFor(c)] = c.id;
     }
@@ -1832,12 +1836,12 @@ class ClaudeChatPanel extends HTMLElement {
       this._renderMessage(messages, msg, pendingById);
     }
 
-    // Render any pending changes that weren't matched to a tool_use_id
-    // (shouldn't normally happen, but render as fallback).
+    // Changes without a matching tool_use (e.g. proposed over MCP, whose
+    // sessions have no messages) go at the end, so such chats aren't empty.
     for (const change of Object.values(pendingById)) {
-      if (!change._rendered) this._renderPendingChange(messages, change);
+      if (!change._rendered) this._renderChip(messages, change);
     }
-    this._renderPendingTray();
+    this._renderChanges();
 
     this._scrollToBottom();
 
@@ -1953,15 +1957,25 @@ class ClaudeChatPanel extends HTMLElement {
         // after the tool chip so it lands at the right spot in the chat.
         const match = pendingByToolUse[block.id];
         if (match && !match._rendered) {
-          this._renderPendingChange(container, match);
+          this._renderChip(container, match);
           match._rendered = true;
         }
       }
     }
   }
 
-  // --- pending-approvals tray (pinned above the composer) -----------------
+  // --- Changes: sidebar (desktop) / bottom sheet (phone) + chips in the chat --
 
+  _resetChangesState() {
+    this._selChangeId = null;
+    this._sideTab = null;
+    this._diffMode = "diff";
+    this._unfolded = new Set();
+    this._autoSelect = true;
+    this._busyChangeId = null;
+  }
+
+  // Open = pending and the latest proposal for its target.
   _openPendingChanges() {
     const all = this._activeSession?.pending_changes || [];
     const latest = {};
@@ -1971,140 +1985,220 @@ class ClaudeChatPanel extends HTMLElement {
     );
   }
 
-  _renderPendingTray() {
-    const tray = this.shadowRoot.querySelector("#pending-tray");
-    if (!tray) return;
+  // pending (open) | accepted | rejected | reverted | superseded
+  _changeState(change, openIds = new Set(this._openPendingChanges().map((c) => c.id))) {
+    const status = change.status || "pending";
+    if (status !== "pending") return status;
+    return openIds.has(change.id) ? "open" : "superseded";
+  }
+
+  _setSheet(open) {
+    open = !!open && !!this._narrow;
+    if (open && !this._sheetOpen && !this._sheetPushed) {
+      history.pushState({ ...history.state, claudeChatSheet: true }, "", location.href);
+      this._sheetPushed = true;
+    }
+    this._sheetOpen = open;
+    this.toggleAttribute("data-sheet", open);
+    // Closed by ×, scrim, Esc or "Show in chat": drop the entry we pushed so
+    // no dangling history step is left behind.
+    if (!open && this._sheetPushed) {
+      this._sheetPushed = false;
+      if (history.state?.claudeChatSheet) history.back();
+    }
+  }
+
+  // Select (expand) a change in the sidebar; on the phone open the sheet.
+  _pickChange(id, { fromChip = false } = {}) {
+    const change = (this._activeSession?.pending_changes || []).find((c) => c.id === id);
+    if (!change) return;
+    const isOpen = this._changeState(change) === "open";
+    if (!fromChip && this._selChangeId === id) {
+      this._selChangeId = null;  // click on the expanded header collapses it
+    } else {
+      this._selChangeId = id;
+      this._sideTab = isOpen ? "open" : "done";
+      this._diffMode = "diff";
+    }
+    this._autoSelect = false;
+    this._renderChanges();
+    if (fromChip) this._setSheet(true);
+    const item = this.shadowRoot.querySelector(`.ch-item[data-id="${cssEscape(id)}"]`);
+    if (item && fromChip) requestAnimationFrame(() => item.scrollIntoView({ block: "nearest" }));
+  }
+
+  _onChangesClick(e) {
+    const b = e.target.closest("[data-act]");
+    if (!b || b.disabled) return;
+    const id = b.dataset.id;
+    switch (b.dataset.act) {
+      case "pick": this._pickChange(id); break;
+      case "tab": {
+        this._sideTab = b.dataset.tab;
+        this._selChangeId = this._changesForTab(this._sideTab)[0]?.id || null;
+        this._diffMode = "diff";
+        this._renderChanges();
+        break;
+      }
+      case "mode": this._diffMode = b.dataset.mode; this._renderChanges(); break;
+      case "unfold": this._unfolded.add(b.dataset.key); this._renderChanges(); break;
+      case "apply": this._actOnChange("apply", id); break;
+      case "reject": this._actOnChange("reject", id); break;
+      case "undo": this._actOnChange("undo", id); break;
+      case "apply-all": this._approveAll(this._openPendingChanges()); break;
+      case "jump": this._jumpToChange(id); break;
+    }
+  }
+
+  _changesForTab(tab) {
     const open = this._openPendingChanges();
-    tray.innerHTML = "";
-    this._renderReview(open);
-    if (open.length === 0) return;
+    if (tab === "open") return open;
+    return (this._activeSession?.pending_changes || []).filter((c) => !open.includes(c));
+  }
 
-    const head = document.createElement("div");
-    head.className = "tray-head";
-    head.innerHTML = `
-      <span class="tray-count">● ${open.length} ${open.length === 1 ? "change" : "changes"} waiting</span>
-      <button class="link apply-all">Apply all</button>
-      <button class="link tray-toggle" aria-expanded="${!this._trayCollapsed}">${this._trayCollapsed ? "▸" : "▾"}</button>`;
-    head.querySelector(".apply-all").addEventListener("click", () => this._approveAll(open));
-    head.querySelector(".tray-toggle").addEventListener("click", () => {
-      this._trayCollapsed = !this._trayCollapsed;
-      this._renderPendingTray();
+  // Apply / Reject / Undo from the sidebar. After Apply/Reject the next open
+  // change expands; when none is left, the Done tab shows the one just handled.
+  async _actOnChange(action, id) {
+    const before = this._openPendingChanges();
+    const idx = before.findIndex((c) => c.id === id);
+    this._busyChangeId = id;
+    this._renderChanges();
+    try {
+      if (action === "apply") await this._approveChange(id);
+      else if (action === "reject") await this._rejectChange(id);
+      else await this._revertChange(id);
+    } finally {
+      this._busyChangeId = null;
+    }
+    const open = this._openPendingChanges();
+    const stillOpen = open.some((c) => c.id === id);
+    if (action !== "undo" && !stillOpen) {
+      if (open.length) {
+        this._sideTab = "open";
+        this._selChangeId = open[Math.min(Math.max(idx, 0), open.length - 1)].id;
+      } else {
+        this._sideTab = "done";
+        this._selChangeId = id;
+      }
+      this._diffMode = "diff";
+    }
+    this._renderChanges();
+  }
+
+  _renderChanges() {
+    const tabsEl = this.shadowRoot.querySelector("#changes-tabs");
+    const itemsEl = this.shadowRoot.querySelector("#changes-items");
+    if (!tabsEl || !itemsEl) return;
+    const all = this._activeSession?.pending_changes || [];
+    const open = this._openPendingChanges();
+    const openIds = new Set(open.map((c) => c.id));
+    const doneCount = all.length - open.length;
+
+    if (!this._sideTab) this._sideTab = open.length || !doneCount ? "open" : "done";
+    if (this._selChangeId && !all.some((c) => c.id === this._selChangeId)) this._selChangeId = null;
+    const shown = this._changesForTab(this._sideTab);
+    if (this._autoSelect && shown.length) {
+      this._selChangeId = shown[0].id;
+      this._autoSelect = false;
+    }
+
+    tabsEl.innerHTML = `
+      <button class="tab" data-act="tab" data-tab="open" aria-pressed="${this._sideTab === "open"}">Open ${open.length}</button>
+      <button class="tab" data-act="tab" data-tab="done" aria-pressed="${this._sideTab === "done"}">Done ${doneCount}</button>
+      ${this._sideTab === "open" && open.length > 1 ? '<button class="link apply-all" data-act="apply-all">Apply all</button>' : ""}`;
+
+    const scrollTop = itemsEl.scrollTop;
+    const sameSession = itemsEl.dataset.session === (this._activeSessionId || "");
+    itemsEl.dataset.session = this._activeSessionId || "";
+    if (!shown.length) {
+      itemsEl.innerHTML = `<div class="ch-empty">${
+        !this._activeSession ? "Changes Claude proposes in this chat show up here for your approval."
+        : this._sideTab === "open" ? "Nothing open. New proposals show up here."
+        : "Nothing applied or rejected yet."}</div>`;
+    } else {
+      itemsEl.innerHTML = shown.map((c) => this._changeItemHtml(c, this._changeState(c, openIds))).join("");
+    }
+    if (sameSession) itemsEl.scrollTop = scrollTop;
+
+    // Chips: mirror the selection; phone bar: count of open changes.
+    this.shadowRoot.querySelectorAll("#messages .chip").forEach((chip) => {
+      chip.classList.toggle("sel", chip.dataset.changeId === this._selChangeId);
     });
-    tray.appendChild(head);
-    if (this._trayCollapsed) return;
-
-    const row = document.createElement("div");
-    row.className = "tray-row";
-    for (const c of open) {
-      const card = document.createElement("div");
-      card.className = "tray-card" + (c.id === this._reviewId ? " selected" : "");
-      card.tabIndex = 0;
-      card.setAttribute("role", "button");
-      const lines = previewLines(c);
-      card.innerHTML = `
-        <div class="tray-thumb">${lines.map((l) => `<div class="${l.cls}">${escapeHtml(l.text)}</div>`).join("")}</div>
-        <div class="tray-meta">
-          <div class="tray-kind">${escapeHtml(kindTitle(c.kind))}</div>
-          <div class="tray-title">${escapeHtml(changeTitle(c))}</div>
-        </div>
-        <div class="tray-quick">
-          <button class="ok" title="Apply" aria-label="Apply">✓</button>
-          <button class="no" title="Reject" aria-label="Reject">✕</button>
-        </div>`;
-      const toggle = () => {
-        if (this._reviewId === c.id) this._closeReview();
-        else this._openReview(c.id);
-      };
-      card.addEventListener("click", toggle);
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
-      });
-      card.querySelector(".ok").addEventListener("click", (e) => { e.stopPropagation(); this._approveChange(c.id); });
-      card.querySelector(".no").addEventListener("click", (e) => { e.stopPropagation(); this._rejectChange(c.id); });
-      row.appendChild(card);
+    const bar = this.shadowRoot.querySelector("#changes-bar");
+    if (bar) {
+      bar.hidden = !open.length;
+      bar.innerHTML = `● ${open.length} ${open.length === 1 ? "change" : "changes"} waiting<span>view</span>`;
     }
-    tray.appendChild(row);
+    if (this._sheetOpen && !all.length) this._setSheet(false);
   }
 
-  // --- review side panel ----------------------------------------------------
+  _changeItemHtml(change, state) {
+    const id = escapeHtml(change.id);
+    const sel = change.id === this._selChangeId;
+    const model = changeDiffModel(change);
+    const head = `
+      <button class="ch-head" data-act="pick" data-id="${id}" aria-expanded="${sel}">
+        <span class="ch-ico ${stateClass(state)}">${kindIcon(change.kind)}</span>
+        <span class="ch-text"><b>${escapeHtml(displayTitle(change))}</b><span>${escapeHtml(kindTitle(change.kind))}</span></span>
+        <span class="ch-right"><span class="pill ${stateClass(state)}">${STATE_PILL[state]}</span>${statHtml(model)}</span>
+      </button>`;
+    if (!sel) return `<div class="ch-item" data-id="${id}">${head}</div>`;
 
-  _openReview(changeId) {
-    // Phone: push a history entry on the same URL (no location-changed, so
-    // HA's router sees no panel change). Desktop: no history entries.
-    if (this._narrow && !this._reviewId && !this._reviewPushed) {
-      history.pushState({ ...history.state, claudeChatReview: true }, "", location.href);
-      this._reviewPushed = true;
+    const highlights = Array.isArray(change.highlights) ? change.highlights : [];
+    const what = highlights.length
+      ? `<ul class="what">${highlights.map(highlightHtml).join("")}</ul>`
+      : (change.summary ? `<p class="ch-summary">${escapeHtml(change.summary)}</p>` : "");
+    let body;
+    if (model) {
+      const modes = model.add && model.del
+        ? `<div class="mode">${[["diff", "Diff"], ["before", "Before"], ["after", "After"]].map(([k, l]) =>
+          `<button data-act="mode" data-mode="${k}" aria-pressed="${this._diffMode === k}">${l}</button>`).join("")}</div>`
+        : "";
+      const mode = model.add && model.del ? this._diffMode : "diff";
+      body = `${modes}<div class="diff"><div class="diff-lines">${diffLinesHtml(model, mode, this._unfolded, change.id)}</div></div>`;
+    } else {
+      body = payloadHtml(change);
     }
-    this._reviewId = changeId;
-    this._renderPendingTray();
+    const busy = this._busyChangeId === change.id ? "disabled" : "";
+    const actions =
+      state === "open"
+        ? `<button class="btn ok" data-act="apply" data-id="${id}" ${busy}>Apply</button>
+           <button class="btn" data-act="reject" data-id="${id}" ${busy}>Reject</button>`
+        : state === "accepted" && change.undo
+          ? `<button class="btn" data-act="undo" data-id="${id}" ${busy}>↩ Undo</button>`
+          : "";
+    return `<div class="ch-item sel" data-id="${id}">${head}
+      <div class="ch-det">
+        ${what}
+        ${body}
+        <div class="ch-foot">${actions}<button class="link jump" data-act="jump" data-id="${id}">Show in chat</button></div>
+      </div></div>`;
   }
 
-  _closeReview() {
-    this._reviewId = null;
-    this._renderPendingTray();
-  }
-
-  // Renders the side panel for `_reviewId`. If that change is no longer open
-  // (applied, rejected, superseded), the one that took its place in the list
-  // is shown instead — that is how Apply/Reject step to the next change.
-  _renderReview(open = this._openPendingChanges()) {
-    if (this._reviewId && !open.some((c) => c.id === this._reviewId)) {
-      this._reviewId = open.length ? open[Math.min(this._reviewIndex, open.length - 1)].id : null;
-    }
-    this.toggleAttribute("data-review", !!this._reviewId);
-    // Closed (←, ×, Esc, last change applied/rejected): drop the entry we
-    // pushed so no dangling history step is left behind.
-    if (!this._reviewId && this._reviewPushed) {
-      this._reviewPushed = false;
-      if (history.state?.claudeChatReview) history.back();
-    }
-    const body = this.shadowRoot.querySelector("#review-body");
-    if (!body || !this._reviewId) return;
-    const index = open.findIndex((c) => c.id === this._reviewId);
-    const change = open[index];
-    const sameChange = body.dataset.changeId === change.id;
-    const scrollTop = body.scrollTop;
-    this._reviewIndex = index;
-
-    this.shadowRoot.querySelector("#review-title").innerHTML =
-      `<small>${escapeHtml(kindTitle(change.kind))}</small>${escapeHtml(changeTitle(change))}`;
-    body.dataset.changeId = change.id;
-    body.innerHTML = `<p>${escapeHtml(change.summary || "")}</p>${changeBodyHtml(change)}`;
-    body.scrollTop = sameChange ? scrollTop : 0;
-
-    const footer = this.shadowRoot.querySelector("#review-footer");
-    footer.innerHTML = `
-      <button class="primary approve">Apply</button>
-      <button class="reject">Reject</button>
-      <button class="link jump">Show in chat</button>
-      <span class="review-pager">
-        <button class="prev" aria-label="Previous change" title="Previous change" ${index === 0 ? "disabled" : ""}>‹</button>
-        <span class="pos">${index + 1} of ${open.length}</span>
-        <button class="next" aria-label="Next change" title="Next change" ${index === open.length - 1 ? "disabled" : ""}>›</button>
-      </span>`;
-    // Disable while the request runs (no double apply); the session reload
-    // re-renders the panel on the next open change.
-    const act = async (fn) => {
-      footer.querySelectorAll("button").forEach((btn) => { btn.disabled = true; });
-      try { await fn.call(this, change.id); } finally { this._renderReview(); }
-    };
-    footer.querySelector(".approve").addEventListener("click", () => act(this._approveChange));
-    footer.querySelector(".reject").addEventListener("click", () => act(this._rejectChange));
-    footer.querySelector(".jump").addEventListener("click", () => this._jumpToChange(change.id));
-    footer.querySelector(".prev").addEventListener("click", () => this._openReview(open[index - 1].id));
-    footer.querySelector(".next").addEventListener("click", () => this._openReview(open[index + 1].id));
+  _renderChip(container, change) {
+    const state = this._changeState(change);
+    const model = changeDiffModel(change);
+    const chip = document.createElement("button");
+    chip.className = `chip st-done-${state}` + (change.id === this._selChangeId ? " sel" : "");
+    chip.dataset.changeId = change.id;
+    chip.innerHTML = `
+      <span class="ch-ico ${stateClass(state)}">${kindIcon(change.kind)}</span>
+      <span class="chip-text"><b>${escapeHtml(displayTitle(change))}</b>
+        <span>${escapeHtml(kindTitle(change.kind))} · ${STATE_CHIP[state]}</span></span>
+      ${statHtml(model)}`;
+    container.appendChild(chip);
   }
 
   _jumpToChange(changeId) {
-    // Phone: the review page covers the chat — close it. Desktop: the panel
-    // sits next to the chat, so it can stay open.
-    if (this._narrow) this._closeReview();
-    const card = this.shadowRoot.querySelector(`#messages .pending-card[data-change-id="${changeId}"]`);
-    if (!card) return;
-    card.scrollIntoView({ block: "center", behavior: "smooth" });
-    card.classList.remove("flash");
-    void card.offsetWidth;
-    card.classList.add("flash");
+    // Phone: the sheet covers the chat — close it. Desktop: the sidebar
+    // sits next to the chat and stays.
+    if (this._sheetOpen) this._setSheet(false);
+    const chip = this.shadowRoot.querySelector(`#messages .chip[data-change-id="${cssEscape(changeId)}"]`);
+    if (!chip) return;
+    chip.scrollIntoView({ block: "center", behavior: "smooth" });
+    chip.classList.remove("flash");
+    void chip.offsetWidth;
+    chip.classList.add("flash");
   }
 
   async _approveAll(changes) {
@@ -2117,132 +2211,258 @@ class ClaudeChatPanel extends HTMLElement {
           change_id: c.id,
         });
       } catch (err) {
-        failed.push(`${changeTitle(c)}: ${err.message}`);
+        failed.push(`${displayTitle(c)}: ${err.message}`);
       }
     }
     await this._selectSession(this._activeSessionId);
+    if (!this._openPendingChanges().length) {
+      this._sideTab = "done";
+      this._selChangeId = null;
+      this._renderChanges();
+    }
     if (failed.length) alert("Some changes failed:\n" + failed.join("\n"));
   }
-
-  _renderPendingChange(container, change) {
-    const el = document.createElement("div");
-    const status = change.status || "pending";
-    const stateClass =
-      status === "accepted" ? " accepted"
-      : status === "rejected" ? " rejected"
-      : status === "reverted" ? " reverted"
-      : (change._superseded ? " superseded" : "");
-    el.className = "pending-card" + stateClass;
-    el.dataset.changeId = change.id;
-    const isOpen = status === "pending" && !change._superseded;
-    const body = changeBodyHtml(change);
-    const statusLabel =
-      status === "accepted" ? '<div class="superseded-label">✓ Applied</div>'
-      : status === "rejected" ? '<div class="superseded-label">✗ Rejected</div>'
-      : status === "reverted" ? '<div class="superseded-label">↩ Undone</div>'
-      : change._superseded
-        ? '<div class="superseded-label">Superseded by a newer proposal below — act on that one instead.</div>'
-        : "";
-    const doneLabel = kindTitle(change.kind);
-    const heading =
-      status === "accepted" ? `✓ ${doneLabel} — applied`
-      : status === "rejected" ? `✗ ${doneLabel} — rejected`
-      : status === "reverted" ? `↩ ${doneLabel} — undone`
-      : `⚠ ${labelForKind(change.kind)}`;
-    const canUndo = status === "accepted" && !!change.undo;
-    el.innerHTML = `
-      <h3>${heading}</h3>
-      <p>${escapeHtml(change.summary)}</p>
-      ${body ? `<div class="change-body">${body}</div>` : ""}
-      ${statusLabel}
-      <div class="actions">
-        <button class="primary approve">Apply</button>
-        <button class="reject">Reject</button>
-        ${isOpen ? `<button class="link review-link">${reviewLabel(this._narrow)}</button>` : ""}
-      </div>
-      ${canUndo ? '<div class="undo-actions"><button class="undo">↩ Undo</button></div>' : ""}
-    `;
-    if (canUndo) {
-      el.querySelector(".undo").addEventListener("click", () =>
-        this._revertChange(change.id)
-      );
-    }
-    if (isOpen) {
-      el.querySelector(".approve").addEventListener("click", () =>
-        this._approveChange(change.id)
-      );
-      el.querySelector(".reject").addEventListener("click", () =>
-        this._rejectChange(change.id)
-      );
-      el.querySelector(".review-link").addEventListener("click", () =>
-        this._openReview(change.id)
-      );
-    }
-    container.appendChild(el);
-    // Fade out the capped body only when it actually overflows. Before
-    // layout (hidden chat page) fall back to counting lines.
-    const wrap = el.querySelector(".change-body");
-    if (wrap) {
-      requestAnimationFrame(() => {
-        const clipped = wrap.clientHeight
-          ? wrap.scrollHeight > wrap.clientHeight + 1
-          : wrap.textContent.split("\n").length > 10;
-        wrap.classList.toggle("clipped", clipped);
-        if (clipped && isOpen) {
-          wrap.classList.add("openable");
-          wrap.title = reviewLabel(this._narrow);
-          wrap.addEventListener("click", () => this._openReview(change.id));
-        }
-      });
-    }
-  }
 }
 
-// Label of the inline card's review button: the phone opens a full-screen page.
-function reviewLabel(narrow) {
-  return narrow ? "Review" : "Review in side panel";
+const STATE_PILL = { open: "Open", accepted: "Applied", rejected: "Rejected", reverted: "Undone", superseded: "Superseded" };
+const STATE_CHIP = {
+  open: "waiting for approval", accepted: "applied", rejected: "rejected",
+  reverted: "undone", superseded: "superseded",
+};
+
+function stateClass(state) {
+  return `st-${state}`;
 }
 
-// The full body of a change (diff / YAML / payload), shared by the inline
-// cards and the review side panel.
-function changeBodyHtml(change) {
+function cssEscape(s) {
+  return window.CSS?.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&");
+}
+
+// Title: the backend's plain-language display_title, else derived.
+function displayTitle(change) {
+  return change.display_title || changeTitle(change);
+}
+
+function highlightValue(v) {
+  return `<code>${escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</code>`;
+}
+
+// {label, before, after} → "label: before → after" / "removed" / "added".
+function highlightHtml(h) {
+  const label = escapeHtml(h?.label ?? "");
+  const before = h?.before, after = h?.after;
+  let what;
+  if (after == null && before == null) what = "";
+  else if (after == null) what = `removed (${highlightValue(before)})`;
+  else if (before == null) what = `added (${highlightValue(after)})`;
+  else what = `${highlightValue(before)} <span class="arr">→</span> ${highlightValue(after)}`;
+  return `<li>${label}${what ? `: ${what}` : ""}</li>`;
+}
+
+function statHtml(model) {
+  if (!model || (!model.add && !model.del)) return "";
+  return `<span class="stat">${model.add ? `<span class="p">+${model.add}</span>` : ""}${
+    model.add && model.del ? " " : ""}${model.del ? `<span class="m">−${model.del}</span>` : ""}</span>`;
+}
+
+// Kinds without a diff: a small plain-text box.
+function payloadHtml(change) {
   const p = change.payload || {};
+  let text = "";
   if (change.kind === "service_call") {
-    const target = p.target && Object.keys(p.target).length
-      ? `\nTarget: ${JSON.stringify(p.target)}` : "";
+    const target = p.target && Object.keys(p.target).length ? `\nTarget: ${JSON.stringify(p.target)}` : "";
     const data = p.service_data && Object.keys(p.service_data).length
       ? `\nData: ${JSON.stringify(p.service_data, null, 2)}` : "";
-    return `<div class="service-payload">${escapeHtml(`${p.domain}.${p.service}${target}${data}`)}</div>`;
+    text = `${p.domain}.${p.service}${target}${data}`;
+  } else if (change.kind === "config_entry_action") {
+    text = `${p.action} → ${p.title} (${p.domain})`;
+  } else if (change.kind === "repair_ignore") {
+    text = `${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`;
+  } else if (change.kind === "resource_add") {
+    text = `${p.res_type}: ${p.url}`;
+  } else if (p.yaml) {
+    text = p.yaml;
   }
-  if (change.kind === "config_entry_action") {
-    return `<div class="service-payload">${escapeHtml(`${p.action} → ${p.title} (${p.domain})`)}</div>`;
+  return text ? `<div class="service-payload">${escapeHtml(text)}</div>` : "";
+}
+
+// --- diff model ---------------------------------------------------------------
+// {lines: [{t: "a"|"d"|"c"|"gap", text, html, n}], add, del} or null.
+// Source preference: diff_yaml → diff (JSON) → the YAML of a create (all
+// added) / delete (all removed) → new file content.
+const _diffCache = new WeakMap();
+
+function changeDiffModel(change) {
+  if (_diffCache.has(change)) return _diffCache.get(change);
+  const p = change.payload || {};
+  let model = null;
+  if (change.diff_yaml) model = parseUnifiedDiff(change.diff_yaml);
+  else if (change.diff) model = parseUnifiedDiff(change.diff);
+  else if (/_create$/.test(change.kind) && p.yaml) model = wholeText(p.yaml, "a");
+  else if ((/_delete$/.test(change.kind) || change.kind === "entity_remove") && p.yaml) model = wholeText(p.yaml, "d");
+  else if (change.kind === "file_write" && p.content) {
+    const text = p.content.length > 4000 ? p.content.slice(0, 4000) + "\n… (truncated)" : p.content;
+    model = wholeText(text, "a");
   }
-  if (change.kind === "repair_ignore") {
-    return `<div class="service-payload">${escapeHtml(`${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`)}</div>`;
+  if (model) markWordChanges(model.lines);
+  _diffCache.set(change, model);
+  return model;
+}
+
+function wholeText(text, t) {
+  const lines = text.replace(/\n$/, "").split("\n").map((l) => ({ t, text: l }));
+  return { lines, add: t === "a" ? lines.length : 0, del: t === "d" ? lines.length : 0 };
+}
+
+function parseUnifiedDiff(text) {
+  const lines = [];
+  let add = 0, del = 0, inHunk = false, prevEnd = null;
+  for (const raw of text.replace(/\n$/, "").split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (!inHunk && /^(---|\+\+\+)( |$)/.test(line)) continue;  // file headers
+    const h = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/.exec(line);
+    if (h) {
+      inHunk = true;
+      const start = +h[1], len = h[2] === undefined ? 1 : +h[2];
+      const gap = prevEnd === null ? start - 1 : start - prevEnd;
+      if (gap > 0) lines.push({ t: "gap", n: gap });
+      prevEnd = start + Math.max(len, 1);
+      continue;
+    }
+    if (line.startsWith("\\")) continue;  // "\ No newline at end of file"
+    if (line[0] === "+") { lines.push({ t: "a", text: line.slice(1) }); add++; }
+    else if (line[0] === "-") { lines.push({ t: "d", text: line.slice(1) }); del++; }
+    else lines.push({ t: "c", text: line.startsWith(" ") ? line.slice(1) : line });
   }
-  if (/^(automation|script|scene|helper|area|floor|label)_create$/.test(change.kind)) {
-    return `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
+  return { lines, add, del };
+}
+
+// Pair each run of removed lines with the added run right after it (i-th
+// with i-th) and mark the words that differ.
+function markWordChanges(lines) {
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].t !== "d") { i++; continue; }
+    let j = i;
+    while (j < lines.length && lines[j].t === "d") j++;
+    let k = j;
+    while (k < lines.length && lines[k].t === "a") k++;
+    const pairs = Math.min(j - i, k - j);
+    for (let n = 0; n < pairs; n++) {
+      const [a, b] = wordDiff(lines[i + n].text, lines[j + n].text);
+      lines[i + n].html = a;
+      lines[j + n].html = b;
+    }
+    i = k;
   }
-  if (/^(automation|script|scene|helper)_update$/.test(change.kind)) {
-    return change.diff
-      ? `<div class="diff">${formatDiff(change.diff)}</div>`
-      : `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
+}
+
+const TOKEN_RE = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;
+
+function wordDiff(a, b) {
+  const ta = a.match(TOKEN_RE) || [], tb = b.match(TOKEN_RE) || [];
+  const n = ta.length, m = tb.length;
+  if (!n || !m || n * m > 40000) return [escapeHtml(a), escapeHtml(b)];
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = ta[i] === tb[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
   }
-  if (/^(automation|script|scene|helper|area|floor|label)_delete$/.test(change.kind) || change.kind === "entity_remove") {
-    return `<div class="service-payload">Will remove:\n\n${escapeHtml(p.yaml || "")}</div>`;
+  const keepA = new Array(n).fill(false), keepB = new Array(m).fill(false);
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (ta[i] === tb[j]) { keepA[i] = keepB[j] = true; i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
   }
-  if (change.kind === "file_write") {
-    const preview = (p.content || "").length > 4000
-      ? p.content.slice(0, 4000) + "\n… (truncated)"
-      : (p.content || "");
-    return change.diff
-      ? `<div class="diff">${formatDiff(change.diff)}</div>`
-      : `<div class="service-payload">${escapeHtml(`${p.path}\n\n${preview}`)}</div>`;
+  // Nothing in common but whitespace: the line background says enough.
+  const common = ta.some((t, i) => keepA[i] && /\S/.test(t));
+  if (!common) return [escapeHtml(a), escapeHtml(b)];
+  return [markTokens(ta, keepA), markTokens(tb, keepB)];
+}
+
+function markTokens(tokens, keep) {
+  const marked = tokens.map((_, i) => !keep[i]);
+  const ws = (i) => !/\S/.test(tokens[i]);
+  // Whitespace between two marked words joins them; at the edges it doesn't.
+  for (let i = 0; i < tokens.length; i++) {
+    if (!ws(i)) continue;
+    const prev = i > 0 && marked[i - 1] && !ws(i - 1);
+    const next = i < tokens.length - 1 && marked[i + 1];
+    marked[i] = prev && next;
   }
-  if (change.kind === "resource_add") {
-    return `<div class="service-payload">${escapeHtml(`${p.res_type}: ${p.url}`)}</div>`;
+  let out = "", open = false;
+  tokens.forEach((t, i) => {
+    if (marked[i] && !open) { out += "<mark>"; open = true; }
+    if (!marked[i] && open) { out += "</mark>"; open = false; }
+    out += escapeHtml(t);
+  });
+  return open ? out + "</mark>" : out;
+}
+
+// Diff mode: +/− gutter and word marks. Before/After: only the old/new side.
+// Unchanged runs longer than 6 lines fold into a "⋯ N unchanged lines" button.
+function diffLinesHtml(model, mode, unfolded, changeId) {
+  const lines = model.lines.filter((l) => (mode === "before" ? l.t !== "a" : mode === "after" ? l.t !== "d" : true));
+  const row = (l) => {
+    if (l.t === "gap") return `<div class="gap">⋯ ${l.n} unchanged ${l.n === 1 ? "line" : "lines"}</div>`;
+    const cls = mode === "diff" ? (l.t === "a" ? " a" : l.t === "d" ? " d" : "") : "";
+    const sign = mode === "diff" ? (l.t === "a" ? "+" : l.t === "d" ? "−" : "") : "";
+    const html = mode === "diff" && l.html != null ? l.html : escapeHtml(l.text);
+    return `<div class="ln${cls}"><i>${sign}</i><span>${html || " "}</span></div>`;
+  };
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].t !== "c") { out.push(row(lines[i])); i++; continue; }
+    let j = i;
+    while (j < lines.length && lines[j].t === "c") j++;
+    const run = lines.slice(i, j);
+    const head = i === 0 || lines[i - 1].t === "gap" ? 0 : 3;
+    const tail = j === lines.length || lines[j].t === "gap" ? 0 : 3;
+    const key = `${changeId}:${mode}:${i}`;
+    if (run.length > 6 && run.length - head - tail >= 2 && !unfolded.has(key)) {
+      const hidden = run.length - head - tail;
+      out.push(...run.slice(0, head).map(row));
+      out.push(`<button class="fold" data-act="unfold" data-key="${escapeHtml(key)}">⋯ ${hidden} unchanged lines</button>`);
+      out.push(...run.slice(run.length - tail).map(row));
+    } else {
+      out.push(...run.map(row));
+    }
+    i = j;
   }
-  return change.diff ? `<div class="diff">${formatDiff(change.diff)}</div>` : "";
+  return out.join("");
+}
+
+// Inline mdi-style glyph per kind of change.
+const KIND_ICONS = {
+  dashboard: "M13,3V9H21V3M13,21H21V11H13M3,21H11V15H3M3,13H11V3H3V13Z",
+  automation: "M12,2A2,2 0 0,1 14,4C14,4.74 13.6,5.39 13,5.73V7H14A7,7 0 0,1 21,14H22A1,1 0 0,1 23,15V18A1,1 0 0,1 22,19H21V20A2,2 0 0,1 19,22H5A2,2 0 0,1 3,20V19H2A1,1 0 0,1 1,18V15A1,1 0 0,1 2,14H3A7,7 0 0,1 10,7H11V5.73C10.4,5.39 10,4.74 10,4A2,2 0 0,1 12,2M7.5,13A2.5,2.5 0 0,0 5,15.5A2.5,2.5 0 0,0 7.5,18A2.5,2.5 0 0,0 10,15.5A2.5,2.5 0 0,0 7.5,13M16.5,13A2.5,2.5 0 0,0 14,15.5A2.5,2.5 0 0,0 16.5,18A2.5,2.5 0 0,0 19,15.5A2.5,2.5 0 0,0 16.5,13Z",
+  script: "M8,3A2,2 0 0,0 6,5V9A2,2 0 0,1 4,11H3V13H4A2,2 0 0,1 6,15V19A2,2 0 0,0 8,21H10V19H8V14A2,2 0 0,0 6,12A2,2 0 0,0 8,10V5H10V3M16,3A2,2 0 0,1 18,5V9A2,2 0 0,0 20,11H21V13H20A2,2 0 0,0 18,15V19A2,2 0 0,1 16,21H14V19H16V14A2,2 0 0,1 18,12A2,2 0 0,1 16,10V5H14V3H16Z",
+  scene: "M12,2L14.4,9.6L22,12L14.4,14.4L12,22L9.6,14.4L2,12L9.6,9.6Z",
+  helper: "M17,7H7A5,5 0 0,0 2,12A5,5 0 0,0 7,17H17A5,5 0 0,0 22,12A5,5 0 0,0 17,7M17,15A3,3 0 0,1 14,12A3,3 0 0,1 17,9A3,3 0 0,1 20,12A3,3 0 0,1 17,15Z",
+  entity: "M11,13.5V21.5H3V13.5H11M12,2L17.5,11H6.5L12,2M17.5,13C20,13 22,15 22,17.5C22,20 20,22 17.5,22C15,22 13,20 13,17.5C13,15 15,13 17.5,13Z",
+  service: "M11,15H6L13,1V9H18L11,23V15Z",
+  file: "M13,9V3.5L18.5,9M6,2C4.89,2 4,2.89 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2H6Z",
+  integration: "M20.5,11H19V7C19,5.89 18.1,5 17,5H13V3.5A2.5,2.5 0 0,0 10.5,1A2.5,2.5 0 0,0 8,3.5V5H4A2,2 0 0,0 2,7V10.8H3.5C5,10.8 6.2,12 6.2,13.5C6.2,15 5,16.2 3.5,16.2H2V20A2,2 0 0,0 4,22H7.8V20.5C7.8,19 9,17.8 10.5,17.8C12,17.8 13.2,19 13.2,20.5V22H17A2,2 0 0,0 19,20V16H20.5A2.5,2.5 0 0,0 23,13.5A2.5,2.5 0 0,0 20.5,11Z",
+  label: "M5.5,7A1.5,1.5 0 0,1 4,5.5A1.5,1.5 0 0,1 5.5,4A1.5,1.5 0 0,1 7,5.5A1.5,1.5 0 0,1 5.5,7M21.41,11.58L12.41,2.58C12.05,2.22 11.55,2 11,2H4C2.89,2 2,2.89 2,4V11C2,11.55 2.22,12.05 2.59,12.41L11.58,21.41C11.95,21.77 12.45,22 13,22C13.55,22 14.05,21.77 14.41,21.41L21.41,14.41C21.78,14.05 22,13.55 22,13C22,12.44 21.77,11.94 21.41,11.58Z",
+  area: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  edit: "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",
+};
+
+function kindIcon(kind = "") {
+  const key =
+    kind.startsWith("dashboard") ? "dashboard"
+    : kind.startsWith("automation") ? "automation"
+    : kind.startsWith("script") ? "script"
+    : kind.startsWith("scene") ? "scene"
+    : kind.startsWith("helper") ? "helper"
+    : kind.startsWith("entity") || kind.startsWith("device") ? "entity"
+    : kind === "service_call" ? "service"
+    : kind === "file_write" ? "file"
+    : kind === "resource_add" || kind === "config_entry_action" ? "integration"
+    : kind.startsWith("label") ? "label"
+    : kind.startsWith("area") || kind.startsWith("floor") ? "area"
+    : "edit";
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${KIND_ICONS[key]}"/></svg>`;
 }
 
 function targetKeyFor(change) {
@@ -2342,21 +2562,7 @@ function groupForDate(epochSec) {
   return "Older";
 }
 
-function formatDiff(diff) {
-  return diff
-    .split("\n")
-    .map((line) => {
-      const safe = escapeHtml(line);
-      if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@"))
-        return `<span class="hunk">${safe}</span>`;
-      if (line.startsWith("+")) return `<span class="add">${safe}</span>`;
-      if (line.startsWith("-")) return `<span class="del">${safe}</span>`;
-      return safe;
-    })
-    .join("\n");
-}
-
-// Short name of what a change targets, for the tray cards.
+// Short name of what a change targets (fallback when there's no display_title).
 function changeTitle(change) {
   const p = change.payload || {};
   return (
@@ -2367,35 +2573,6 @@ function changeTitle(change) {
     || (p.service ? `${p.domain}.${p.service}` : "")
     || change.summary || change.kind
   );
-}
-
-// First few meaningful lines of a change, coloured like a diff.
-function previewLines(change) {
-  const p = change.payload || {};
-  let text = change.diff || p.yaml || "";
-  if (!text && change.kind === "service_call") {
-    text = `${p.domain}.${p.service}\n${JSON.stringify(p.target || {})}`;
-  } else if (!text && change.kind === "config_entry_action") {
-    text = `${p.action}: ${p.title}`;
-  } else if (!text && change.kind === "repair_ignore") {
-    text = `${p.ignore ? "ignore" : "un-ignore"}: ${p.issue_id}`;
-  } else if (!text && p.content) {
-    text = p.content;
-  }
-  let lines = text
-    .split("\n")
-    .filter((l) => l.trim() && !l.startsWith("---") && !l.startsWith("+++"));
-  // For a diff, show what changes — not the context lines around it.
-  if (change.diff) {
-    const changed = lines.filter((l) => /^[+-]/.test(l));
-    if (changed.length) lines = changed;
-  }
-  return lines
-    .slice(0, 6)
-    .map((l) => ({
-      text: l,
-      cls: l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "",
-    }));
 }
 
 // "Pending: update scene" → "Update scene".

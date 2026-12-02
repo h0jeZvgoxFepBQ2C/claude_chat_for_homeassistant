@@ -2,7 +2,7 @@
 
 Covers: desktop split view and phone page navigation (incl. opening the
 latest chat on entry, back staying on the list, browser back/forward),
-the pinned approvals tray, deleting a chat from the list, and the ⋮ menus.
+the Changes sidebar / chips / phone bottom sheet, deleting a chat from the list, and the ⋮ menus.
 With --live it also exercises retry and re-attaching to a running answer
 after a reload — that makes a few real (cheap, Haiku) API calls.
 
@@ -23,6 +23,43 @@ HA_URL = "http://localhost:8123"
 LIVE = "--live" in sys.argv
 LIVE_MODEL = "claude-haiku-4-5"
 failures: list[str] = []
+# Wide enough for list + chat + Changes sidebar next to HA's own sidebar.
+WIDE = {"width": 1440, "height": 800}
+
+# Changes for the sidebar/chip checks: c1 has the new backend fields
+# (display_title, highlights, diff_yaml), c2 and c4 are old-style, c3 is
+# applied with undo, c4 has no matching tool_use (orphan).
+INJECT_CHANGES = """p => {
+  p._activeSession.messages = [
+    {role: 'user', content: [{type: 'text', text: 'do it'}]},
+    {role: 'assistant', content: [
+      {type: 'tool_use', id: 'tu1', name: 'propose_dashboard_update', input: {}},
+      {type: 'tool_use', id: 'tu2', name: 'propose_device_update', input: {}},
+      {type: 'tool_use', id: 'tu3', name: 'propose_entity_update', input: {}}]},
+    {role: 'assistant', content: [{type: 'text', text: 'Staged.'}]},
+  ];
+  const ctx = Array.from({length: 12}, (_, i) => '   - tile_' + i).join('\\n');
+  p._activeSession.pending_changes = [
+    {id: 'c1', kind: 'dashboard_update', status: 'pending', summary: 's', source_tool_use_id: 'tu1',
+     payload: {url_path: 'overview'}, display_title: 'Overview › Cameras',
+     highlights: [{label: 'Camera', before: 'camera.old', after: 'camera.new'},
+                  {label: 'Title', before: 'Front door', after: null},
+                  {label: 'Badge', before: null, after: 'on'}],
+     diff: '--- current\\n+++ proposed\\n@@ -1 +1 @@\\n-{}\\n+{"x": 1}',
+     diff_yaml: '--- current\\n+++ proposed\\n@@ -1,16 +1,17 @@\\n views:\\n-  entity: camera.old\\n'
+       + '+  entity: camera.new\\n+  name: Cam\\n' + ctx + '\\n end: true'},
+    {id: 'c2', kind: 'device_update', status: 'pending', summary: 'y', source_tool_use_id: 'tu2',
+     payload: {device_id: 'd', device_name: 'Plug', changes: {}},
+     diff: '-  "name_by_user": null\\n+  "name_by_user": "Plug"'},
+    {id: 'c3', kind: 'entity_update', status: 'accepted', summary: 'z', source_tool_use_id: 'tu3',
+     payload: {entity_id: 'light.k'}, display_title: 'Kitchen light', undo: {kind: 'entity_update'},
+     diff: '-  "name": "A"\\n+  "name": "B"'},
+    {id: 'c4', kind: 'label_create', status: 'pending', summary: 'x', source_tool_use_id: 'gone',
+     payload: {fields: {name: 'E2E'}, yaml: 'label:\\n  name: E2E\\n'}},
+  ];
+  p._resetChangesState();
+  p._renderChat();
+}"""
 
 
 def check(name: str, ok: bool, detail: object = "") -> None:
@@ -68,7 +105,7 @@ async def make_session(p, title: str) -> str:
 async def main() -> None:
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
-        page = await browser.new_page(viewport={"width": 1100, "height": 800})
+        page = await browser.new_page(viewport=WIDE)
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
@@ -119,96 +156,176 @@ async def main() -> None:
         await page.go_forward()
         await page.wait_for_timeout(1000)
         check("phone: browser forward → chat", (await state(p))["view"] == "chat")
-        await page.set_viewport_size({"width": 1100, "height": 800})
+        await page.set_viewport_size(WIDE)
         await page.wait_for_timeout(500)
 
-        # Approvals tray (injected changes — nothing is applied).
+        # Changes sidebar + chips (injected changes — nothing is applied).
+        await page.set_viewport_size(WIDE)
         await p.evaluate("(p, sid) => p._navigate('/' + sid)", sid)
+        await page.wait_for_timeout(800)
+        await p.evaluate(INJECT_CHANGES)
+        await page.wait_for_timeout(300)
+        side = await p.evaluate(
+            """p => {
+              const sr = p.shadowRoot;
+              const c = sr.querySelector('#changes').getBoundingClientRect();
+              const m = sr.querySelector('.main').getBoundingClientRect();
+              const l = sr.querySelector('.list-page').getBoundingClientRect();
+              return {side: c.width > 300, beside: m.right <= c.left + 1, list: l.width > 0,
+                      cards: sr.querySelectorAll('.pending-card, .tray-card, #messages .diff').length};
+            }"""
+        )
+        check("desktop: Changes sidebar is shown next to chat and list",
+              side["side"] and side["beside"] and side["list"], side)
+        check("no inline diff cards or tray any more", side["cards"] == 0, side)
+        chips = await p.evaluate(
+            "p => [...p.shadowRoot.querySelectorAll('#messages .chip')].map(c => c.dataset.changeId)"
+        )
+        check("one chip per change, at its tool call; orphan last", chips == ["c1", "c2", "c3", "c4"], chips)
+        last = await p.evaluate("p => p.shadowRoot.querySelector('#messages').lastElementChild?.dataset.changeId")
+        check("orphan chip is at the end of the thread", last == "c4", last)
+        titles = await p.evaluate(
+            "p => [...p.shadowRoot.querySelectorAll('#messages .chip b')].map(b => b.textContent)"
+        )
+        check("chip titles: display_title, else derived", titles == ["Overview › Cameras", "Plug", "Kitchen light", "E2E"], titles)
+        stat = await p.evaluate("p => p.shadowRoot.querySelector('.chip[data-change-id=c1] .stat')?.textContent")
+        check("chip shows +N −M from diff_yaml", stat == "+2 −1", stat)
+        tabs = await p.evaluate(
+            "p => [...p.shadowRoot.querySelectorAll('#changes-tabs .tab')].map(t => t.textContent.trim())"
+        )
+        check("tabs count open and done", tabs == ["Open 3", "Done 1"], tabs)
+        check("Apply all shown with >1 open", await p.evaluate("p => !!p.shadowRoot.querySelector('[data-act=apply-all]')"))
+        hist = await page.evaluate("history.length")
+        await p.evaluate("p => p.shadowRoot.querySelector('.chip[data-change-id=c2]').click()")
+        await page.wait_for_timeout(200)
+        sel = await p.evaluate(
+            """p => ({item: p.shadowRoot.querySelector('.ch-item.sel')?.dataset.id,
+                     chip: p.shadowRoot.querySelector('.chip.sel')?.dataset.changeId,
+                     det: !!p.shadowRoot.querySelector('.ch-item.sel .ch-det .diff'),
+                     apply: !!p.shadowRoot.querySelector('.ch-item.sel [data-act=apply]')})"""
+        )
+        check("clicking a chip expands its item in the sidebar",
+              sel == {"item": "c2", "chip": "c2", "det": True, "apply": True}, sel)
+        check("desktop: no history entry for the sidebar", await page.evaluate("history.length") == hist)
+        await p.evaluate("p => p.shadowRoot.querySelector('.ch-item[data-id=c1] .ch-head').click()")
+        await page.wait_for_timeout(200)
+        c1 = await p.evaluate(
+            """p => { const it = p.shadowRoot.querySelector('.ch-item.sel');
+              return {id: it?.dataset.id, what: [...it.querySelectorAll('.what li')].map(li => li.textContent.trim()),
+                      marks: it.querySelectorAll('.ln.d mark, .ln.a mark').length,
+                      fold: it.querySelector('.fold')?.textContent.trim(),
+                      pill: it.querySelector('.pill').textContent}; }"""
+        )
+        check("highlights render as a what-changes list",
+              c1["id"] == "c1" and c1["what"] == ["Camera: camera.old → camera.new", "Title: removed (Front door)",
+                                                   "Badge: added (on)"], c1)
+        check("word-level marks in paired −/+ lines", c1["marks"] >= 2, c1)
+        check("long unchanged runs fold", c1["fold"] == "⋯ 10 unchanged lines", c1)
+        await p.evaluate("p => p.shadowRoot.querySelector('.ch-item.sel .fold').click()")
+        await page.wait_for_timeout(100)
+        check("fold expands", await p.evaluate("p => !p.shadowRoot.querySelector('.ch-item.sel .fold')"))
+        await p.evaluate("p => p.shadowRoot.querySelector('[data-act=mode][data-mode=after]').click()")
+        await page.wait_for_timeout(100)
+        after = await p.evaluate(
+            "p => [...p.shadowRoot.querySelectorAll('.ch-item.sel .ln span')].map(s => s.textContent).join('|')"
+        )
+        check("After mode shows only the new side", "camera.new" in after and "camera.old" not in after, after)
+        await p.evaluate("p => p.shadowRoot.querySelector('[data-act=tab][data-tab=done]').click()")
+        await page.wait_for_timeout(100)
+        done = await p.evaluate(
+            """p => ({items: [...p.shadowRoot.querySelectorAll('.ch-item')].map(i => i.dataset.id),
+                     undo: !!p.shadowRoot.querySelector('.ch-item.sel [data-act=undo]'),
+                     all: !!p.shadowRoot.querySelector('[data-act=apply-all]')})"""
+        )
+        check("Done tab lists the applied change with Undo, no Apply all",
+              done == {"items": ["c3"], "undo": True, "all": False}, done)
+
+        # Medium width: the chat list steps aside, ☰ shows it as an overlay.
+        await page.set_viewport_size({"width": 1100, "height": 800})
+        await page.wait_for_timeout(400)
+        mid = await p.evaluate(
+            """p => ({list: getComputedStyle(p.shadowRoot.querySelector('.list-page')).display,
+                     toggle: getComputedStyle(p.shadowRoot.querySelector('#list-toggle')).display,
+                     side: p.shadowRoot.querySelector('#changes').getBoundingClientRect().width})"""
+        )
+        check("medium width: list hidden, toggle shown, sidebar stays",
+              mid["list"] == "none" and mid["toggle"] != "none" and mid["side"] > 300, mid)
+        await p.evaluate("p => p.shadowRoot.querySelector('#list-toggle').click()")
+        await page.wait_for_timeout(200)
+        check("medium width: toggle shows the chat list", await p.evaluate(
+            "p => getComputedStyle(p.shadowRoot.querySelector('.list-page')).display != 'none'"))
+        await page.keyboard.press("Escape")
+        await page.wait_for_timeout(200)
+        check("medium width: Esc hides the list again", await p.evaluate(
+            "p => getComputedStyle(p.shadowRoot.querySelector('.list-page')).display == 'none'"))
+
+        # Phone: a bar above the composer opens the sidebar as a bottom sheet.
+        await page.set_viewport_size({"width": 400, "height": 800})
+        await page.wait_for_timeout(600)
+        ph = await p.evaluate(
+            """p => ({side: getComputedStyle(p.shadowRoot.querySelector('#changes')).display,
+                     bar: p.shadowRoot.querySelector('#changes-bar').hidden ? null
+                          : p.shadowRoot.querySelector('#changes-bar').textContent})"""
+        )
+        check("phone: no sidebar, bar counts open changes",
+              ph["side"] == "none" and (ph["bar"] or "").startswith("● 3 changes waiting"), ph)
+        chat_path = (await state(p))["path"]
+        hist = await page.evaluate("history.length")
+        await p.evaluate("p => p.shadowRoot.querySelector('#changes-bar').click()")
+        await page.wait_for_timeout(300)
+        sheet = await p.evaluate(
+            """p => { const r = p.shadowRoot.querySelector('#changes').getBoundingClientRect();
+              return {open: p.hasAttribute('data-sheet'), h: Math.round(r.height), bottom: Math.round(r.bottom),
+                      w: Math.round(r.width)}; }"""
+        )
+        check("phone: bar opens the bottom sheet",
+              sheet["open"] and 500 < sheet["h"] < 640 and sheet["bottom"] == 800 and sheet["w"] == 400, sheet)
+        check("phone: sheet pushes a history entry", await page.evaluate(
+            "history.state?.claudeChatSheet === true && history.length") == hist + 1)
+        await page.go_back()
+        await page.wait_for_timeout(600)
+        s = await state(p)
+        check("phone: back closes the sheet, chat stays",
+              s["view"] == "chat" and s["path"] == chat_path
+              and await p.evaluate("p => !p.hasAttribute('data-sheet')"), s)
+        await p.evaluate("p => p.shadowRoot.querySelector('.chip[data-change-id=c4]').click()")
+        await page.wait_for_timeout(300)
+        check("phone: chip opens the sheet on its item", await p.evaluate(
+            "p => p.hasAttribute('data-sheet') && p.shadowRoot.querySelector('.ch-item.sel')?.dataset.id === 'c4'"))
+        await p.evaluate("p => p.shadowRoot.querySelector('#changes-close').click()")
+        await page.wait_for_timeout(400)
+        check("phone: × closes the sheet and leaves no history entry", await page.evaluate(
+            "!history.state?.claudeChatSheet") and await p.evaluate("p => !p.hasAttribute('data-sheet')"))
+        await p.evaluate("p => p.shadowRoot.querySelector('#changes-bar').click()")
+        await page.wait_for_timeout(200)
+        await page.keyboard.press("Escape")
+        await page.wait_for_timeout(400)
+        check("phone: Esc closes the sheet", await p.evaluate("p => !p.hasAttribute('data-sheet')"))
+        await page.set_viewport_size(WIDE)
+        await page.wait_for_timeout(600)
+
+        # A chat with changes but no messages (proposed over MCP): chips only.
+        await p.evaluate("(p, sid) => p._navigate('/' + sid)", other)
         await page.wait_for_timeout(800)
         await p.evaluate(
             """p => {
+              p._activeSession.messages = [];
               p._activeSession.pending_changes = [
-                {id: 'c1', kind: 'label_create', status: 'pending', summary: 'x',
-                 payload: {fields: {name: 'E2E'}, yaml: 'label:\\n  name: E2E\\n'}},
-                {id: 'c2', kind: 'device_update', status: 'pending', summary: 'y',
-                 payload: {device_id: 'd', device_name: 'Plug', changes: {}},
-                 diff: '-  "name_by_user": null\\n+  "name_by_user": "Plug"'},
+                {id: 'm1', kind: 'label_create', status: 'pending', summary: 'x',
+                 payload: {fields: {name: 'MCP label'}, yaml: 'name: MCP label\\n'}},
+                {id: 'm2', kind: 'service_call', status: 'pending', summary: 'y',
+                 payload: {domain: 'light', service: 'turn_on', target: {entity_id: 'light.x'}}},
               ];
+              p._resetChangesState();
               p._renderChat();
             }"""
         )
-        cards = await p.evaluate("p => p.shadowRoot.querySelectorAll('.tray-card').length")
-        check("tray shows one card per open change", cards == 2, cards)
-        label = await p.evaluate("p => p.shadowRoot.querySelector('.messages .review-link')?.textContent")
-        check("desktop: inline card says 'Review in side panel'", label == "Review in side panel", label)
-        hist = await page.evaluate("history.length")
-        await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
-        await page.wait_for_timeout(300)
-        check("desktop: opening the review adds no history entry", await page.evaluate("history.length") == hist)
-        side = await p.evaluate(
-            """p => {
-              const r = p.shadowRoot.querySelector('#review').getBoundingClientRect();
-              const m = p.shadowRoot.querySelector('.main').getBoundingClientRect();
-              return {review: r.width > 0, main: m.width > 0, beside: m.right <= r.left + 1,
-                      pager: p.shadowRoot.querySelector('.review-pager .pos')?.textContent,
-                      selected: p.shadowRoot.querySelector('.tray-card.selected') !== null};
-            }"""
+        mcp = await p.evaluate(
+            "p => [...p.shadowRoot.querySelectorAll('#messages .chip')].map(c => c.dataset.changeId)"
         )
-        check("desktop: card opens the review side panel next to the chat",
-              side["review"] and side["main"] and side["beside"] and side["selected"], side)
-        check("desktop: pager shows 1 of 2", side["pager"] == "1 of 2", side["pager"])
-        await p.evaluate("p => p.shadowRoot.querySelector('.review-pager .next').click()")
-        await page.wait_for_timeout(100)
-        pos = await p.evaluate("p => p.shadowRoot.querySelector('.review-pager .pos').textContent")
-        check("desktop: pager steps to the next change", pos == "2 of 2", pos)
-        await page.keyboard.press("Escape")
-        await page.wait_for_timeout(200)
-        check("desktop: Esc closes the side panel", await p.evaluate(
-            "p => !p.hasAttribute('data-review') && getComputedStyle(p.shadowRoot.querySelector('#review')).display == 'none'"))
-
-        # Phone: the same review opens full-screen with a back arrow.
-        await page.set_viewport_size({"width": 400, "height": 800})
-        await page.wait_for_timeout(600)
-        label = await p.evaluate("p => p.shadowRoot.querySelector('.messages .review-link')?.textContent")
-        check("phone: inline card says 'Review'", label == "Review", label)
-        chat_path = (await state(p))["path"]
-        hist = await page.evaluate("history.length")
-        await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
-        await page.wait_for_timeout(300)
-        phone = await p.evaluate(
-            """p => {
-              const sr = p.shadowRoot;
-              return {width: sr.querySelector('#review').getBoundingClientRect().width,
-                      main: getComputedStyle(sr.querySelector('.main')).display,
-                      back: getComputedStyle(sr.querySelector('#review-back')).display,
-                      close: getComputedStyle(sr.querySelector('#review-close')).display,
-                      footer: sr.querySelector('#review-footer').getBoundingClientRect().bottom <= innerHeight + 1};
-            }"""
-        )
-        check("phone: review is full-screen with a back button",
-              phone["width"] >= 399 and phone["main"] == "none" and phone["back"] != "none"
-              and phone["close"] == "none" and phone["footer"], phone)
-        await p.evaluate("p => p.shadowRoot.querySelector('#review-back').click()")
-        await page.wait_for_timeout(200)
-        s = await state(p)
-        check("phone: back closes the review, chat stays", s["view"] == "chat" and await p.evaluate(
-            "p => !p.hasAttribute('data-review')"), s)
-        check("phone: ← leaves no extra history entry", await page.evaluate(
-            "!history.state?.claudeChatReview") and s["path"] == chat_path, s)
-
-        # Browser / hardware back closes the review and stays in the chat.
-        await p.evaluate("p => p.shadowRoot.querySelector('.tray-card').click()")
-        await page.wait_for_timeout(300)
-        check("phone: opening the review pushes a history entry", await page.evaluate(
-            "history.state?.claudeChatReview === true && history.length") == hist + 1)
-        await page.go_back()
+        check("chat without messages shows its changes as chips", mcp == ["m1", "m2"], mcp)
+        await p.evaluate("(p, sid) => p._navigate('/' + sid)", sid)
         await page.wait_for_timeout(800)
-        s = await state(p)
-        check("phone: browser back closes the review, chat stays",
-              s["view"] == "chat" and s["path"] == chat_path
-              and await p.evaluate("p => !p.hasAttribute('data-review')"), s)
-        await page.set_viewport_size({"width": 1100, "height": 800})
-        await page.wait_for_timeout(600)
 
         await p.evaluate("p => p.shadowRoot.querySelector('#chat-menu-btn').click()")
         await page.wait_for_timeout(200)
