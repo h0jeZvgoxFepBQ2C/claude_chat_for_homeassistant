@@ -2627,4 +2627,4 @@ function renderMarkdown(text) {
   return escapeHtml(text).replace(/\n/g, "<br>");
 }
 
-customElements.define("claude-chat-panel", ClaudeChatPanel);
+if (!customElements.get("claude-chat-panel")) customElements.define("claude-chat-panel", ClaudeChatPanel);

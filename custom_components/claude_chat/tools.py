@@ -1002,7 +1002,8 @@ class ToolRegistry(RegistryToolsMixin):
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
         url_path = args.get("url_path", "lovelace")
-        view_path = args["view_path"]
+        # Claude sometimes sends the index as a number; normalise to str.
+        view_path = str(args["view_path"])
         config = await self._load_dashboard_config(url_path)
         if config is None:
             return {"error": f"Dashboard not found: {url_path}"}
@@ -1064,7 +1065,8 @@ class ToolRegistry(RegistryToolsMixin):
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
         url_path = args.get("url_path", "lovelace")
-        view_path = args["view_path"]
+        # Normalise int indexes to str so the stored payload is stable.
+        view_path = str(args["view_path"])
         new_view = args["new_view"]
         summary = args["summary"]
 
@@ -2806,9 +2808,10 @@ def _dashboard_summary(config: dict[str, Any]) -> list[dict[str, Any]]:
     return views
 
 
-def _find_view(views: list[dict[str, Any]], view_path: str) -> tuple[int, dict[str, Any]] | tuple[None, None]:
-    """Return (index, view) for view_path, which is either a path string or a
-    string index ('0', '1', …) for views that have no explicit path set."""
+def _find_view(views: list[dict[str, Any]], view_path: str | int) -> tuple[int, dict[str, Any]] | tuple[None, None]:
+    """Return (index, view) for view_path, which is either a path string or an
+    index ('0', '1', … or an int) for views that have no explicit path set."""
+    view_path = str(view_path)
     # Try by explicit path first.
     for i, v in enumerate(views):
         if v.get("path") == view_path:
