@@ -91,7 +91,7 @@ async def new_chat(page: Page, p) -> None:
 async def main() -> None:
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
-        context = await browser.new_context(viewport=WIDE, color_scheme="dark")
+        context = await browser.new_context(viewport=WIDE, color_scheme="light")
         page = await context.new_page()
         await page.goto(f"{HA_URL}/claude-chat", wait_until="domcontentloaded")
         await login_if_needed(page)

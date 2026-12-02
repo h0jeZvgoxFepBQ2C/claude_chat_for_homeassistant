@@ -1,17 +1,12 @@
 # Claude Chat & Extended MCP for Home Assistant
 
-A sidebar chat panel powered by Anthropic's Claude that can inspect and change your Home Assistant — and the same tools for claude.ai and Claude Desktop over MCP.
+*A Claude chat panel in your Home Assistant sidebar, plus the same tools for claude.ai and Claude Desktop over MCP.*
 
-## Features
+- Ask, debug and change your Home Assistant in plain language: dashboards, automations, scripts, scenes, helpers, devices and more.
+- Every change is a reviewable diff. Nothing is saved until you approve it, and most changes have Undo.
+- Use it in the HA sidebar (with an Anthropic API key) or from claude.ai / Claude Desktop with your Claude subscription (MCP).
+- Extends Home Assistant's built-in MCP server with tools for managing your setup, not just controlling devices.
 
-- **Sidebar panel** — "Claude Chat" appears in the HA sidebar, with a chat UI and persistent sessions.
-- **Tool use** — Claude can list entities/areas and read your Lovelace dashboards.
-- **Diff + approve** — when Claude proposes a dashboard change, you see a diff and click Apply or Reject. Nothing changes without your OK.
-- **Streaming** — responses stream live over Home Assistant's websocket.
+See the README for screenshots, setup and the full list of what Claude can do.
 
-## Setup
-
-1. Install via HACS.
-2. Restart Home Assistant.
-3. Settings → Devices & Services → Add Integration → "Claude Chat & Extended MCP".
-4. Paste your Anthropic API key.
+*Unofficial community integration, not affiliated with or endorsed by Anthropic.*
