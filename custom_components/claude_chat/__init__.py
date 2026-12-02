@@ -14,8 +14,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .claude_client import ClaudeClient
+from .config_flow import current_api_key
 from .const import (
-    CONF_API_KEY,
+    CONF_MCP_ENABLED,
     CONF_MODEL,
     DEFAULT_MODEL,
     DOMAIN,
@@ -25,6 +26,7 @@ from .const import (
     PANEL_TITLE,
     PANEL_URL_PATH,
 )
+from .mcp_api import async_register as async_register_llm_api
 from .media import ensure_media_root, media_root
 from .storage import SessionStore
 from .tools import ToolRegistry
@@ -37,7 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Claude Chat from a config entry."""
-    api_key = entry.data[CONF_API_KEY]
+    api_key = current_api_key(entry)
     model = entry.options.get(CONF_MODEL, DEFAULT_MODEL)
 
     store = SessionStore(hass)
@@ -92,6 +94,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         },
         require_admin=True,
     )
+
+    # Offer our tools as an LLM API, so HA's MCP Server integration can serve
+    # them to claude.ai / Claude Desktop (subscription instead of API key).
+    if entry.options.get(CONF_MCP_ENABLED):
+        entry.async_on_unload(async_register_llm_api(hass))
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True

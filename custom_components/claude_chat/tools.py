@@ -1,11 +1,8 @@
 """Tools that Claude can call to inspect and modify Home Assistant.
 
-Read-only:  list_entities, get_entity, list_areas, list_dashboards,
-            get_dashboard, list_lovelace_resources, list_automations,
-            list_services, get_script, get_helper
-Staged:     propose_dashboard_update, propose_service_call,
-            propose_automation_*, propose_script_*, propose_helper_*
-            (write to a PendingChange the user approves in the UI)
+Read-only tools return data directly; propose_* tools only stage a
+PendingChange that the user approves in the UI (see apply_pending_change).
+Registry / config-entry / repairs tools live in registry_tools.py.
 """
 from __future__ import annotations
 
@@ -21,14 +18,23 @@ from typing import Any
 
 import yaml as yaml_lib
 from homeassistant.components.lovelace.const import ConfigNotFound
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant, valid_entity_id
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .registry_tools import (
+    REGISTRY_KINDS,
+    REGISTRY_TOOL_DEFINITIONS,
+    REGISTRY_UNDO_TYPES,
+    RegistryToolsMixin,
+    registry_target_key,
+)
 from .storage import PendingChange, SessionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,7 +51,21 @@ HELPER_DOMAINS = (
     "counter",
     "timer",
     "schedule",
+    "zone",
+    "person",
 )
+
+
+# Caps for read tools whose output can get huge. Tool results stay in the
+# session history and are re-sent with every later request, so one oversized
+# result keeps costing tokens for the rest of the chat. Config getters
+# (get_dashboard, get_automation, …) are deliberately NOT capped: Claude edits
+# based on them, and a truncated config would lose data on write.
+ENTITY_LIST_LIMIT = 50
+HISTORY_LIMIT = 200
+FILE_CHUNK_CHARS = 40_000
+MAX_STR_CHARS = 1_000
+MAX_LIST_ITEMS = 50
 
 
 def _target_key(change: PendingChange) -> str:
@@ -57,6 +77,9 @@ def _target_key(change: PendingChange) -> str:
     """
     p = change.payload or {}
     kind = change.kind
+    registry_key = registry_target_key(change)
+    if registry_key is not None:
+        return registry_key
     if kind == "dashboard_update":
         return f"dashboard:{p.get('url_path', '')}"
     if kind in ("automation_update", "automation_delete"):
@@ -66,6 +89,13 @@ def _target_key(change: PendingChange) -> str:
         return f"automation_create:{config.get('alias', change.id)}"
     if kind in ("script_create", "script_update", "script_delete"):
         return f"script:{p.get('script_id', '')}"
+    if kind == "scene_create":
+        config = p.get("config") or {}
+        return f"scene_create:{config.get('name', change.id)}"
+    if kind in ("scene_update", "scene_delete"):
+        return f"scene:{p.get('scene_id', '')}"
+    if kind in ("entity_update", "entity_remove"):
+        return f"entity:{p.get('entity_id', '')}"
     if kind == "helper_create":
         config = p.get("config") or {}
         return f"helper_create:{p.get('domain')}:{config.get('name', change.id)}"
@@ -85,18 +115,22 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "list_entities",
         "description": (
-            "List Home Assistant entities. Filter by domain, area, label, and/or "
-            "a keyword search across entity_id and friendly name. Use filters to "
-            "keep results small — unfiltered results can be hundreds of entities."
+            "List Home Assistant entities. Filter by domain (one or a comma "
+            "list like 'light,switch'), area, label, and/or search: every "
+            "word must appear in the entity_id, friendly name or area name "
+            "(e.g. 'küche temp'). Use filters to keep results small — "
+            "unfiltered results can be hundreds of entities. "
+            "`total` tells how many matched; if truncated, refine the filters "
+            "rather than raising the limit."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "domain": {"type": "string", "description": "HA domain filter (e.g. 'sensor', 'light')"},
+                "domain": {"type": "string", "description": "HA domain filter, comma-separated for several (e.g. 'sensor' or 'light,switch')"},
                 "area": {"type": "string", "description": "Area name filter"},
                 "label": {"type": "string", "description": "Filter by label (case-insensitive)"},
-                "search": {"type": "string", "description": "Keyword to match against entity_id and friendly name (case-insensitive)"},
-                "limit": {"type": "integer", "default": 200},
+                "search": {"type": "string", "description": "Words that must all appear in entity_id, friendly name or area (case-insensitive)"},
+                "limit": {"type": "integer", "default": ENTITY_LIST_LIMIT},
             },
         },
     },
@@ -242,17 +276,187 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "list_scenes",
+        "description": (
+            "List scenes with their entity_id, scene_id (needed for "
+            "get_scene / propose_scene_*), name and the entities they set. "
+            "editable=false means the scene isn't from scenes.yaml (e.g. "
+            "YAML package or integration-provided) and can't be changed here."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_scene",
+        "description": (
+            "Fetch a scene's full config from scenes.yaml by scene_id. Use "
+            "before propose_scene_update so you don't drop entities."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"scene_id": {"type": "string"}},
+            "required": ["scene_id"],
+        },
+    },
+    {
+        "name": "propose_scene_create",
+        "description": (
+            "Propose creating a scene. Stages a pending change for user "
+            "approval; on approve it's added to scenes.yaml and scene.reload "
+            "is called. Requires `scene: !include scenes.yaml` in "
+            "configuration.yaml (the HA default). config: {name, icon?, "
+            "entities: {<entity_id>: <state string> | {state: ..., "
+            "<attribute>: ...}}} — e.g. {'light.sofa': {'state': 'on', "
+            "'brightness': 120}, 'media_player.tv': 'off'}."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "config": {"type": "object"},
+                "summary": {"type": "string"},
+            },
+            "required": ["config", "summary"],
+        },
+    },
+    {
+        "name": "propose_scene_update",
+        "description": (
+            "Propose replacing a scene's config by scene_id. Send the COMPLETE "
+            "new config (fetch it with get_scene first) — omitted entities "
+            "are removed from the scene. Stages for user approval."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "scene_id": {"type": "string"},
+                "config": {"type": "object"},
+                "summary": {"type": "string"},
+            },
+            "required": ["scene_id", "config", "summary"],
+        },
+    },
+    {
+        "name": "propose_scene_delete",
+        "description": "Propose deleting a scene from scenes.yaml by scene_id. Stages for user approval.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "scene_id": {"type": "string"},
+                "summary": {"type": "string"},
+            },
+            "required": ["scene_id", "summary"],
+        },
+    },
+    {
+        "name": "get_error_log",
+        "description": (
+            "Read Home Assistant's system log (Settings → System → Logs): "
+            "recent errors and warnings from integrations, automations and "
+            "core, newest first, with logger name, message, occurrence count "
+            "and the end of the traceback. Deduplicated and in-memory since "
+            "the last HA start. Use it for 'why doesn't X work', devices "
+            "dropping offline, failing integrations, etc."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "levels": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]},
+                    "description": "Default: CRITICAL, ERROR, WARNING",
+                },
+                "search": {
+                    "type": "string",
+                    "description": "Case-insensitive filter on logger, message, source and traceback (e.g. an integration domain or entity_id)",
+                },
+                "limit": {"type": "integer", "default": 30},
+            },
+        },
+    },
+    {
+        "name": "list_labels",
+        "description": "List label registry entries (label_id, name). Use the label_id with propose_entity_update.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_orphaned_entities",
+        "description": (
+            "Find entity registry entries that look stale: their integration "
+            "or config entry was removed, or the integration no longer "
+            "provides them (shown as 'restored'/unavailable in HA). Entities "
+            "whose integration merely failed to load are listed with "
+            "removable=false — fix the integration instead. Typical source "
+            "of Spook's 'unknown entity' repairs."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "propose_entity_update",
+        "description": (
+            "Propose changing an entity's registry settings — the same "
+            "fields as the entity settings dialog. Pass only the fields to "
+            "change: name (display name; null resets to the integration's "
+            "default), icon (null resets), area_id (null clears; see "
+            "list_areas), labels (full list of label_ids; see list_labels), "
+            "disabled (bool), hidden (bool), new_entity_id (same domain), "
+            "aliases (full list of extra names for Assist/voice), "
+            "assist_exposed (bool — expose to the Assist voice assistant). "
+            "WARNING on new_entity_id: automations, scripts, scenes and "
+            "dashboards referencing the old entity_id are NOT updated "
+            "automatically — find them and stage the matching updates too. "
+            "Only entities with a unique_id (in the entity registry) can be "
+            "edited. Stages for user approval."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "entity_id": {"type": "string"},
+                "name": {"type": ["string", "null"]},
+                "icon": {"type": ["string", "null"]},
+                "area_id": {"type": ["string", "null"]},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "disabled": {"type": "boolean"},
+                "hidden": {"type": "boolean"},
+                "new_entity_id": {"type": "string"},
+                "aliases": {"type": "array", "items": {"type": "string"}},
+                "assist_exposed": {"type": "boolean"},
+                "summary": {"type": "string"},
+            },
+            "required": ["entity_id", "summary"],
+        },
+    },
+    {
+        "name": "propose_entity_remove",
+        "description": (
+            "Propose removing a stale entity from the entity registry. Only "
+            "allowed for entities list_orphaned_entities reports as "
+            "removable — for live entities propose_entity_update with "
+            "disabled=true instead. Cannot be undone. Stages for user approval."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "entity_id": {"type": "string"},
+                "summary": {"type": "string"},
+            },
+            "required": ["entity_id", "summary"],
+        },
+    },
+    {
         "name": "get_state_history",
         "description": (
             "Get recent state changes for an entity (last N hours). Returns "
             "timestamps and states. Useful to see when sensors changed, "
-            "when automations triggered, when devices went offline, etc."
+            "when automations triggered, when devices went offline, etc. "
+            "At most `limit` events are returned; busier entities are evenly "
+            "sampled (first and last kept) plus min/max/avg for numeric "
+            "states — narrow `hours` for full detail."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "entity_id": {"type": "string"},
                 "hours": {"type": "integer", "default": 24},
+                "limit": {"type": "integer", "default": HISTORY_LIMIT},
             },
             "required": ["entity_id"],
         },
@@ -499,7 +703,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "timer: name, duration('HH:MM:SS'), restore(bool), icon. "
             "schedule: name, icon, and per weekday key (monday … sunday) a "
             "list of {from: 'HH:MM:SS', to: 'HH:MM:SS'} non-overlapping "
-            "time ranges when the schedule is on (to may be '24:00:00')."
+            "time ranges when the schedule is on (to may be '24:00:00'). "
+            "zone: name, latitude, longitude, radius (m), passive(bool), "
+            "icon. person: name, user_id, device_trackers (list of "
+            "device_tracker entity_ids), picture."
         ),
         "input_schema": {
             "type": "object",
@@ -558,11 +765,18 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Read a text file from the config/www folder. Path is relative "
             "to www/ (e.g. 'my-card.js' or a '/local/my-card.js' URL). "
-            "Only files inside www/ are accessible."
+            "Only files inside www/ are accessible. Large files come in "
+            "chunks of max_chars: if `truncated` is true, call again with "
+            "offset=next_offset — read every chunk before proposing a "
+            "rewrite of the file."
         ),
         "input_schema": {
             "type": "object",
-            "properties": {"path": {"type": "string"}},
+            "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer", "default": 0},
+                "max_chars": {"type": "integer", "default": FILE_CHUNK_CHARS},
+            },
             "required": ["path"],
         },
     },
@@ -631,7 +845,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
-class ToolRegistry:
+TOOL_DEFINITIONS += REGISTRY_TOOL_DEFINITIONS
+
+
+class ToolRegistry(RegistryToolsMixin):
     """Dispatches tool calls from Claude to async Python implementations."""
 
     def __init__(self, hass: HomeAssistant, store: SessionStore) -> None:
@@ -678,11 +895,11 @@ class ToolRegistry:
     async def _tool_list_entities(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        domain_filter = args.get("domain")
+        domains = {d.strip() for d in (args.get("domain") or "").split(",") if d.strip()}
         area_filter = args.get("area")
         label_filter = (args.get("label") or "").lower()
-        search = (args.get("search") or "").lower()
-        limit = int(args.get("limit", 200))
+        terms = (args.get("search") or "").lower().split()
+        limit = int(args.get("limit", ENTITY_LIST_LIMIT))
 
         ent_reg = er.async_get(self.hass)
         area_reg = ar.async_get(self.hass)
@@ -692,13 +909,12 @@ class ToolRegistry:
         )
 
         results = []
+        total = 0
         for state in self.hass.states.async_all():
-            if domain_filter and state.domain != domain_filter:
-                continue
-            if search and search not in state.entity_id.lower() and search not in state.name.lower():
+            if domains and state.domain not in domains:
                 continue
             entry = ent_reg.async_get(state.entity_id)
-            entity_area_id = entry.area_id if entry else None
+            entity_area_id = _entity_area_id(self.hass, entry)
             if target_area_id and entity_area_id != target_area_id:
                 continue
             if label_filter and label_filter not in {lbl.lower() for lbl in (entry.labels if entry else set())}:
@@ -707,6 +923,13 @@ class ToolRegistry:
             if entity_area_id:
                 area = area_reg.async_get_area(entity_area_id)
                 area_name = area.name if area else None
+            if terms:
+                hay = f"{state.entity_id} {state.name} {area_name or ''}".lower()
+                if not all(t in hay for t in terms):
+                    continue
+            total += 1
+            if len(results) >= limit:
+                continue  # keep counting so `total` is accurate
             results.append(
                 {
                     "entity_id": state.entity_id,
@@ -715,9 +938,7 @@ class ToolRegistry:
                     "area": area_name,
                 }
             )
-            if len(results) >= limit:
-                break
-        return {"entities": results, "truncated": len(results) >= limit}
+        return {"entities": results, "total": total, "truncated": total > len(results)}
 
     async def _tool_get_entity(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
@@ -729,7 +950,7 @@ class ToolRegistry:
         return {
             "entity_id": state.entity_id,
             "state": state.state,
-            "attributes": dict(state.attributes),
+            "attributes": _cap_json(dict(state.attributes)),
             "last_changed": state.last_changed.isoformat(),
             "last_updated": state.last_updated.isoformat(),
         }
@@ -988,7 +1209,7 @@ class ToolRegistry:
         data = trace.as_extended_dict()
         data.pop("config", None)
         data.pop("blueprint_inputs", None)
-        return {"trace": data}
+        return {"trace": _cap_json(data, max_str=500)}
 
     async def _tool_list_repairs(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
@@ -1068,15 +1289,23 @@ class ToolRegistry:
             True,  # no_attributes — we only want state changes, not attribute changes
         )
         states = states_by_entity.get(entity_id, [])
-        return {
-            "entity_id": entity_id,
-            "hours": hours,
-            "count": len(states),
-            "events": [
-                {"timestamp": s.last_changed.isoformat(), "state": s.state}
-                for s in states
-            ],
-        }
+        limit = max(2, int(args.get("limit", HISTORY_LIMIT)))
+        result: dict[str, Any] = {"entity_id": entity_id, "hours": hours, "count": len(states)}
+        numeric = [v for v in (_as_float(s.state) for s in states) if v is not None]
+        if len(states) > limit:
+            step = (len(states) - 1) / (limit - 1)
+            states = [states[round(i * step)] for i in range(limit)]
+            result["sampled"] = f"{limit} of {result['count']} events, evenly spaced"
+            if numeric:
+                result["numeric_summary"] = {
+                    "min": min(numeric),
+                    "max": max(numeric),
+                    "avg": round(sum(numeric) / len(numeric), 3),
+                }
+        result["events"] = [
+            {"timestamp": s.last_changed.isoformat(), "state": s.state} for s in states
+        ]
+        return result
 
     async def _tool_get_automation(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
@@ -1184,6 +1413,296 @@ class ToolRegistry:
         return {
             "pending_change_id": change.id,
             "summary": args["summary"],
+            "status": "awaiting_user_approval",
+        }
+
+    # --- scene tools -------------------------------------------------------
+
+    async def _read_scenes(self) -> list[dict[str, Any]]:
+        return await self.hass.async_add_executor_job(
+            _read_yaml_collection, self.hass.config.path("scenes.yaml"), "list"
+        )
+
+    async def _tool_list_scenes(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        stored = {str(sc.get("id")) for sc in await self._read_scenes()}
+        result = []
+        for state in self.hass.states.async_all("scene"):
+            scene_id = state.attributes.get("id")
+            result.append(
+                {
+                    "entity_id": state.entity_id,
+                    "scene_id": scene_id,
+                    "name": state.name,
+                    "entities": state.attributes.get("entity_id", []),
+                    "editable": scene_id is not None and str(scene_id) in stored,
+                }
+            )
+        return {"scenes": result}
+
+    async def _tool_get_scene(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        scene_id = str(args["scene_id"])
+        existing = _yaml_get(await self._read_scenes(), "list", scene_id)
+        if existing is None:
+            return {"error": f"Scene not found in scenes.yaml: {scene_id}"}
+        return {"scene_id": scene_id, "config": existing}
+
+    async def _tool_propose_scene_create(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        config = args["config"]
+        if not isinstance(config, dict) or not config.get("name"):
+            return {"error": "config must be an object with at least a `name`"}
+        if not isinstance(config.get("entities"), dict) or not config["entities"]:
+            return {"error": "config.entities must be a non-empty mapping of entity_id → state"}
+        if not _yaml_file_supported(self.hass, "scenes.yaml"):
+            return {
+                "error": (
+                    "scenes.yaml not in use — your configuration.yaml needs "
+                    "`scene: !include scenes.yaml`."
+                )
+            }
+        scene_id = str(config.get("id") or int(time.time() * 1000))
+        config = {"id": scene_id, **{k: v for k, v in config.items() if k != "id"}}
+        change = PendingChange(
+            id=uuid.uuid4().hex,
+            kind="scene_create",
+            summary=args["summary"],
+            payload={"scene_id": scene_id, "config": config, "yaml": _yaml_dump(config)},
+            source_tool_use_id=tool_use_id,
+        )
+        return await self._stage(session_id, change)
+
+    async def _tool_propose_scene_update(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        scene_id = str(args["scene_id"])
+        config = args["config"]
+        if not isinstance(config, dict):
+            return {"error": "config must be an object"}
+        existing = _yaml_get(await self._read_scenes(), "list", scene_id)
+        if existing is None:
+            return {"error": f"Scene not found in scenes.yaml: {scene_id}"}
+        config = {"id": scene_id, **{k: v for k, v in config.items() if k != "id"}}
+        change = PendingChange(
+            id=uuid.uuid4().hex,
+            kind="scene_update",
+            summary=args["summary"],
+            payload={"scene_id": scene_id, "config": config, "yaml": _yaml_dump(config)},
+            diff=_format_diff(existing, config),
+            source_tool_use_id=tool_use_id,
+        )
+        return await self._stage(session_id, change)
+
+    async def _tool_propose_scene_delete(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        scene_id = str(args["scene_id"])
+        existing = _yaml_get(await self._read_scenes(), "list", scene_id)
+        if existing is None:
+            return {"error": f"Scene not found in scenes.yaml: {scene_id}"}
+        change = PendingChange(
+            id=uuid.uuid4().hex,
+            kind="scene_delete",
+            summary=args["summary"],
+            payload={"scene_id": scene_id, "yaml": _yaml_dump(existing)},
+            source_tool_use_id=tool_use_id,
+        )
+        return await self._stage(session_id, change)
+
+    # --- system log ----------------------------------------------------------
+
+    async def _tool_get_error_log(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        handler = self.hass.data.get("system_log")
+        if handler is None:
+            return {"error": "The system_log integration is not loaded"}
+        levels = {lvl.upper() for lvl in (args.get("levels") or ["CRITICAL", "ERROR", "WARNING"])}
+        search = (args.get("search") or "").lower()
+        limit = int(args.get("limit", 30))
+        entries = []
+        for e in handler.records.to_list():  # newest first
+            if e["level"] not in levels:
+                continue
+            source = ":".join(str(x) for x in (e.get("source") or ()))
+            exception = e.get("exception") or ""
+            if search:
+                haystack = " ".join([e["name"], source, exception, *e["message"]]).lower()
+                if search not in haystack:
+                    continue
+            entries.append(
+                {
+                    "level": e["level"],
+                    "logger": e["name"],
+                    "source": source,
+                    # Deduplicated entries keep the last few distinct messages.
+                    "message": e["message"][-5:],
+                    "count": e["count"],
+                    "last": dt_util.utc_from_timestamp(e["timestamp"]).isoformat(),
+                    "first": dt_util.utc_from_timestamp(e["first_occurred"]).isoformat(),
+                    # The end of a traceback is where the actual error is.
+                    "exception": exception[-1500:] or None,
+                }
+            )
+            if len(entries) >= limit:
+                break
+        return {"count": len(entries), "entries": entries}
+
+    # --- entity registry -----------------------------------------------------
+
+    async def _tool_list_labels(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        return {
+            "labels": [
+                {"label_id": label.label_id, "name": label.name}
+                for label in lr.async_get(self.hass).async_list_labels()
+            ]
+        }
+
+    def _orphan_status(self, entry: er.RegistryEntry) -> tuple[str, bool] | None:
+        """(reason, removable) if a registry entry looks stale, else None."""
+        if entry.disabled_by is not None:
+            return None  # disabled entities have no state by design
+        if entry.config_entry_id:
+            config_entry = self.hass.config_entries.async_get_entry(entry.config_entry_id)
+            if config_entry is None:
+                return "its integration/config entry was removed", True
+        else:
+            config_entry = None
+        state = self.hass.states.get(entry.entity_id)
+        if state is not None and not state.attributes.get("restored"):
+            return None
+        if config_entry is not None and config_entry.state is not ConfigEntryState.LOADED:
+            return (
+                f"its integration isn't loaded (config entry state: {config_entry.state.value})"
+                " — fix or reload the integration instead of removing",
+                False,
+            )
+        return "no longer provided by its integration", True
+
+    async def _tool_list_orphaned_entities(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        result = []
+        for entry in er.async_get(self.hass).entities.values():
+            status = self._orphan_status(entry)
+            if status is None:
+                continue
+            reason, removable = status
+            result.append(
+                {
+                    "entity_id": entry.entity_id,
+                    "name": entry.name or entry.original_name,
+                    "platform": entry.platform,
+                    "reason": reason,
+                    "removable": removable,
+                }
+            )
+        return {"count": len(result), "entities": result}
+
+    async def _tool_propose_entity_update(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        entity_id = args["entity_id"]
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None:
+            return {
+                "error": (
+                    f"{entity_id} is not in the entity registry (it has no "
+                    "unique_id), so its settings can't be edited here."
+                )
+            }
+        changes: dict[str, Any] = {}
+        for key in ("name", "icon"):
+            if key in args:
+                changes[key] = args[key] or None
+        if "area_id" in args:
+            area_id = args["area_id"] or None
+            if area_id and ar.async_get(self.hass).async_get_area(area_id) is None:
+                return {"error": f"Unknown area_id {area_id!r} — see list_areas"}
+            changes["area_id"] = area_id
+        if "labels" in args:
+            label_reg = lr.async_get(self.hass)
+            unknown = [lid for lid in args["labels"] if label_reg.async_get_label(lid) is None]
+            if unknown:
+                return {"error": f"Unknown label_ids {unknown} — see list_labels"}
+            changes["labels"] = sorted(set(args["labels"]))
+        if "disabled" in args:
+            changes["disabled_by"] = (
+                er.RegistryEntryDisabler.USER.value if args["disabled"] else None
+            )
+        if "hidden" in args:
+            changes["hidden_by"] = er.RegistryEntryHider.USER.value if args["hidden"] else None
+        if args.get("new_entity_id") and args["new_entity_id"] != entity_id:
+            new_id = args["new_entity_id"]
+            if new_id.split(".", 1)[0] != entity_id.split(".", 1)[0] or not valid_entity_id(new_id):
+                return {"error": f"Invalid new_entity_id {new_id!r} (must keep the {entry.domain} domain)"}
+            if er.async_get(self.hass).async_is_registered(new_id) or self.hass.states.get(new_id):
+                return {"error": f"{new_id} is already in use"}
+            changes["entity_id"] = new_id
+        if "aliases" in args:
+            changes["aliases"] = [a.strip() for a in args["aliases"] if a and a.strip()]
+        if "assist_exposed" in args:
+            changes["assist_exposed"] = bool(args["assist_exposed"])
+        previous = _entity_snapshot(entry, changes, self.hass)
+        if changes == previous:
+            return {"error": "Nothing to change — the entity already has these settings"}
+        change = PendingChange(
+            id=uuid.uuid4().hex,
+            kind="entity_update",
+            summary=args["summary"],
+            payload={"entity_id": entity_id, "changes": changes},
+            diff=_format_diff(previous, changes),
+            source_tool_use_id=tool_use_id,
+        )
+        return await self._stage(session_id, change)
+
+    async def _tool_propose_entity_remove(
+        self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
+    ) -> dict[str, Any]:
+        entity_id = args["entity_id"]
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None:
+            return {"error": f"{entity_id} is not in the entity registry"}
+        status = self._orphan_status(entry)
+        if status is None or not status[1]:
+            reason = status[0] if status else "it is still provided by its integration"
+            return {
+                "error": (
+                    f"Refusing to remove {entity_id}: {reason}. Removing a live "
+                    "entity only makes it come back on restart — use "
+                    "propose_entity_update with disabled=true instead."
+                )
+            }
+        change = PendingChange(
+            id=uuid.uuid4().hex,
+            kind="entity_remove",
+            summary=args["summary"],
+            payload={
+                "entity_id": entity_id,
+                "yaml": _yaml_dump(
+                    {
+                        "entity_id": entity_id,
+                        "name": entry.name or entry.original_name,
+                        "platform": entry.platform,
+                        "reason": status[0],
+                    }
+                ),
+            },
+            source_tool_use_id=tool_use_id,
+        )
+        return await self._stage(session_id, change)
+
+    async def _stage(self, session_id: str, change: PendingChange) -> dict[str, Any]:
+        await self._add_pending_supersede(session_id, change)
+        return {
+            "pending_change_id": change.id,
+            "summary": change.summary,
             "status": "awaiting_user_approval",
         }
 
@@ -1330,6 +1849,9 @@ class ToolRegistry:
         coll = self._helper_collection(domain)
         if coll is None:
             return {"error": f"The {domain} integration is not loaded"}
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None and entry.platform == domain:
+            item_id = entry.unique_id
         item = next((i for i in coll.async_items() if i["id"] == item_id), None)
         if item is None:
             return {
@@ -1497,7 +2019,16 @@ class ToolRegistry:
             content = await self.hass.async_add_executor_job(_read_text, full)
         except UnicodeDecodeError:
             return {"error": "Not a text file"}
-        return {"path": args["path"], "content": content}
+        offset = max(0, int(args.get("offset", 0)))
+        max_chars = max(1_000, int(args.get("max_chars", FILE_CHUNK_CHARS)))
+        chunk = content[offset:offset + max_chars]
+        end = offset + len(chunk)
+        result = {"path": args["path"], "content": chunk, "total_chars": len(content)}
+        if offset or end < len(content):
+            result.update(offset=offset, truncated=end < len(content))
+            if end < len(content):
+                result["next_offset"] = end
+        return result
 
     async def _tool_propose_file_write(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
@@ -1710,33 +2241,53 @@ class ToolRegistry:
         except Exception:  # noqa: BLE001
             return False
 
-    async def apply_pending_change(
-        self, change: PendingChange
-    ) -> dict[str, Any]:
-        """Apply a previously-staged pending change."""
-        if change.kind == "dashboard_update":
-            url_path = change.payload["url_path"]
-            dashboards = self._lovelace_dashboards()
-            info = dashboards.get(url_path)
+    async def apply_pending_change(self, change: PendingChange) -> dict[str, Any]:
+        """Apply a previously-staged pending change.
+
+        On success, records on `change.undo` how to revert it (the caller
+        persists it together with the accepted status).
+        """
+        result = await self._apply(change)
+        undo = result.pop("_undo", None)
+        if "error" not in result:
+            change.undo = undo
+        return result
+
+    async def _apply(self, change: PendingChange) -> dict[str, Any]:
+        p = change.payload
+        kind = change.kind
+
+        if kind == "dashboard_update":
+            url_path = p["url_path"]
+            info = self._lovelace_dashboards().get(url_path)
             if not info:
                 return {"error": f"Dashboard gone: {url_path}"}
-            view_path = change.payload.get("view_path")
+            try:
+                previous = await info["store"].async_load(force=True)
+            except ConfigNotFound:
+                previous = None  # auto-generated; undo deletes the stored config
+            view_path = p.get("view_path")
             if view_path is not None:
                 # View-level proposal: re-merge against the live config so changes
                 # to other views that happened after the proposal are preserved.
-                live = await self._load_dashboard_config(url_path) or {}
-                views = list(live.get("views", []))
+                views = list((previous or {}).get("views", []))
                 idx, _ = _find_view(views, view_path)
                 if idx is None:
                     return {"error": f"View {view_path!r} no longer exists in dashboard"}
-                new_config = {**live, "views": views[:idx] + [change.payload["new_view"]] + views[idx + 1:]}
+                new_config = {
+                    **(previous or {}),
+                    "views": views[:idx] + [p["new_view"]] + views[idx + 1:],
+                }
             else:
-                new_config = change.payload["new_config"]
+                new_config = p["new_config"]
             await info["store"].async_save(new_config)
-            return {"ok": True, "url_path": url_path}
+            return {
+                "ok": True,
+                "url_path": url_path,
+                "_undo": {"type": "dashboard", "url_path": url_path, "config": previous},
+            }
 
-        if change.kind == "service_call":
-            p = change.payload
+        if kind == "service_call":
             try:
                 await self.hass.services.async_call(
                     p["domain"],
@@ -1749,85 +2300,222 @@ class ToolRegistry:
                 return {"error": str(err)}
             return {"ok": True, "service": f"{p['domain']}.{p['service']}"}
 
-        if change.kind in ("automation_create", "automation_update", "automation_delete"):
-            return await self._apply_automation_change(change)
+        for domain in _YAML_COLLECTIONS:
+            if kind in (f"{domain}_create", f"{domain}_update", f"{domain}_delete"):
+                return await self._apply_yaml_change(change, domain)
 
-        if change.kind in ("script_create", "script_update", "script_delete"):
-            return await self._apply_script_change(change)
-
-        if change.kind in ("helper_create", "helper_update", "helper_delete"):
+        if kind in ("helper_create", "helper_update", "helper_delete"):
             return await self._apply_helper_change(change)
 
-        if change.kind == "file_write":
-            full = self._resolve_www_path(change.payload["path"])
+        if kind in ("entity_update", "entity_remove"):
+            return self._apply_entity_change(change)
+
+        if kind in REGISTRY_KINDS:
+            return await self._apply_registry_change(change)
+
+        if kind == "file_write":
+            full = self._resolve_www_path(p["path"])
             if full is None:
                 return {"error": "Path must stay inside config/www"}
             try:
-                await self.hass.async_add_executor_job(
-                    _write_text_atomic, full, change.payload["content"]
-                )
+                previous = await self.hass.async_add_executor_job(_read_text_or_none, full)
+                await self.hass.async_add_executor_job(_write_text_atomic, full, p["content"])
             except Exception as err:  # noqa: BLE001
                 return {"error": f"Could not write file: {err}"}
-            return {"ok": True, "path": change.payload["path"], "local_url": change.payload.get("local_url")}
+            return {
+                "ok": True,
+                "path": p["path"],
+                "local_url": p.get("local_url"),
+                "_undo": {"type": "file", "path": p["path"], "content": previous},
+            }
 
-        if change.kind == "resource_add":
+        if kind == "resource_add":
             resources = self._resource_collection()
             if resources is None:
                 return {"error": "Lovelace resources are YAML-managed — cannot add programmatically."}
             try:
                 await resources.async_get_info()  # ensure loaded
                 item = await resources.async_create_item(
-                    {"res_type": change.payload["res_type"], "url": change.payload["url"]}
+                    {"res_type": p["res_type"], "url": p["url"]}
                 )
             except Exception as err:  # noqa: BLE001
                 return {"error": f"Could not add resource: {err}"}
-            return {"ok": True, "resource_id": item.get("id"), "url": change.payload["url"]}
+            return {
+                "ok": True,
+                "resource_id": item.get("id"),
+                "url": p["url"],
+                "_undo": {"type": "resource", "resource_id": item.get("id")},
+            }
 
-        return {"error": f"Unknown change kind: {change.kind}"}
+        return {"error": f"Unknown change kind: {kind}"}
 
-    async def _apply_script_change(self, change: PendingChange) -> dict[str, Any]:
-        path = self.hass.config.path("scripts.yaml")
-        script_id = change.payload["script_id"]
+    async def revert_change(self, change: PendingChange) -> dict[str, Any]:
+        """Undo an applied change using the state captured at apply time."""
+        u = change.undo
+        if not u:
+            return {"error": "This change can't be undone"}
+        kind = u["type"]
         try:
-            scripts = await self.hass.async_add_executor_job(_read_scripts_yaml, path)
+            if kind == "yaml":
+                result = await self._set_yaml_item(
+                    u["domain"], u["item_id"], u["config"], must_exist=False
+                )
+                if "error" in result:
+                    return result
+            elif kind == "dashboard":
+                info = self._lovelace_dashboards().get(u["url_path"])
+                if not info:
+                    return {"error": f"Dashboard gone: {u['url_path']}"}
+                if u["config"] is None:
+                    await info["store"].async_delete()
+                else:
+                    await info["store"].async_save(u["config"])
+            elif kind == "helper":
+                coll = self._helper_collection(u["domain"])
+                if coll is None:
+                    return {"error": f"The {u['domain']} integration is not loaded"}
+                if u["op"] == "delete":
+                    await coll.async_delete_item(u["item_id"])
+                elif u["op"] == "update":
+                    await coll.async_update_item(u["item_id"], u["config"])
+                else:
+                    await coll.async_create_item(u["config"])
+            elif kind == "entity":
+                ent_reg = er.async_get(self.hass)
+                if ent_reg.async_get(u["entity_id"]) is None:
+                    return {"error": f"Entity no longer exists: {u['entity_id']}"}
+                ent_reg.async_update_entity(u["entity_id"], **_entity_kwargs(u["changes"]))
+                if "assist_exposed" in u["changes"]:
+                    _set_assist_exposed(self.hass, u["entity_id"], u["changes"]["assist_exposed"])
+            elif kind == "file":
+                full = self._resolve_www_path(u["path"])
+                if full is None:
+                    return {"error": "Path must stay inside config/www"}
+                if u["content"] is None:
+                    await self.hass.async_add_executor_job(_remove_if_exists, full)
+                else:
+                    await self.hass.async_add_executor_job(_write_text_atomic, full, u["content"])
+            elif kind in REGISTRY_UNDO_TYPES:
+                error = await self._revert_registry(u)
+                if error:
+                    return error
+            elif kind == "resource":
+                resources = self._resource_collection()
+                if resources is None:
+                    return {"error": "Lovelace resources are YAML-managed"}
+                await resources.async_get_info()
+                await resources.async_delete_item(u["resource_id"])
+            else:
+                return {"error": f"Unknown undo type: {kind}"}
         except Exception as err:  # noqa: BLE001
-            return {"error": f"Could not read scripts.yaml: {err}"}
+            return {"error": f"Undo failed: {err}"}
+        return {"ok": True}
 
-        if change.kind == "script_delete":
-            if script_id not in scripts:
-                return {"error": f"Script no longer exists: {script_id}"}
-            del scripts[script_id]
+    # --- YAML-backed collections: automations.yaml / scripts.yaml / scenes.yaml
+
+    async def _apply_yaml_change(self, change: PendingChange, domain: str) -> dict[str, Any]:
+        p = change.payload
+        op = change.kind.rsplit("_", 1)[1]
+        id_key = f"{domain}_id"
+        config: dict[str, Any] | None
+        if op == "create":
+            config = dict(p["config"])
+            _, shape = _YAML_COLLECTIONS[domain]
+            item_id = str(p.get(id_key) or config.get("id") or int(time.time() * 1000))
+            if shape == "list":
+                config["id"] = item_id
         else:
-            if change.kind == "script_update" and script_id not in scripts:
-                return {"error": f"Script no longer exists: {script_id}"}
-            scripts[script_id] = change.payload["config"]
+            item_id = str(p[id_key])
+            config = p["config"] if op == "update" else None
+        result = await self._set_yaml_item(domain, item_id, config, must_exist=op != "create")
+        if "error" in result:
+            return result
+        return {
+            "ok": True,
+            id_key: item_id,
+            "kind": change.kind,
+            "_undo": {
+                "type": "yaml",
+                "domain": domain,
+                "item_id": item_id,
+                "config": result["previous"],
+            },
+        }
 
+    async def _set_yaml_item(
+        self,
+        domain: str,
+        item_id: str,
+        config: dict[str, Any] | None,
+        *,
+        must_exist: bool,
+    ) -> dict[str, Any]:
+        """Upsert (config) or remove (None) one item, reload, verify it loaded.
+
+        Returns {"ok": True, "previous": <old config or None>} or {"error": …}.
+        """
+        filename, shape = _YAML_COLLECTIONS[domain]
+        path = self.hass.config.path(filename)
         try:
-            await self.hass.async_add_executor_job(
-                _write_yaml_atomic, path, scripts
-            )
+            data = await self.hass.async_add_executor_job(_read_yaml_collection, path, shape)
         except Exception as err:  # noqa: BLE001
-            return {"error": f"Could not write scripts.yaml: {err}"}
-
+            return {"error": f"Could not read {filename}: {err}"}
+        previous = _yaml_get(data, shape, item_id)
+        if must_exist and previous is None:
+            return {"error": f"{domain.capitalize()} no longer exists: {item_id}"}
+        if config is None and previous is None:
+            return {"ok": True, "previous": None}  # already gone
+        _yaml_set(data, shape, item_id, config)
         try:
-            await self.hass.services.async_call("script", "reload", {}, blocking=True)
+            await self.hass.async_add_executor_job(_write_yaml_atomic, path, data)
+        except Exception as err:  # noqa: BLE001
+            return {"error": f"Could not write {filename}: {err}"}
+        try:
+            await self.hass.services.async_call(domain, "reload", {}, blocking=True)
         except Exception as err:  # noqa: BLE001
             return {"error": f"Wrote file but reload failed: {err}"}
+        # If the item didn't load, the include line is missing from
+        # configuration.yaml — surface that instead of pretending success.
+        if config is not None and not self._yaml_item_loaded(domain, item_id):
+            return {
+                "error": (
+                    f"Wrote {filename} but HA didn't load the {domain}. Your "
+                    "configuration.yaml is probably missing "
+                    f"`{domain}: !include {filename}`. Add that line and restart HA."
+                )
+            }
+        return {"ok": True, "previous": previous}
 
-        # Same verification as automations: if the entity didn't appear the
-        # include line is missing from configuration.yaml.
-        if change.kind in ("script_create", "script_update"):
-            if self.hass.states.get(f"script.{script_id}") is None:
-                return {
-                    "error": (
-                        "Wrote scripts.yaml but HA didn't load the script. "
-                        "Your configuration.yaml is probably missing "
-                        "`script: !include scripts.yaml`. Add that line "
-                        "and restart HA."
-                    )
-                }
+    def _yaml_item_loaded(self, domain: str, item_id: str) -> bool:
+        if domain == "script":
+            return self.hass.states.get(f"script.{item_id}") is not None
+        return any(
+            str(s.attributes.get("id")) == item_id for s in self.hass.states.async_all(domain)
+        )
 
-        return {"ok": True, "script_id": script_id, "kind": change.kind}
+    def _apply_entity_change(self, change: PendingChange) -> dict[str, Any]:
+        entity_id = change.payload["entity_id"]
+        ent_reg = er.async_get(self.hass)
+        entry = ent_reg.async_get(entity_id)
+        if entry is None:
+            return {"error": f"Entity no longer exists: {entity_id}"}
+        if change.kind == "entity_remove":
+            ent_reg.async_remove(entity_id)
+            return {"ok": True, "entity_id": entity_id}
+        changes = change.payload["changes"]
+        previous = _entity_snapshot(entry, changes, self.hass)
+        new_id = changes.get("entity_id", entity_id)
+        try:
+            ent_reg.async_update_entity(entity_id, **_entity_kwargs(changes))
+            if "assist_exposed" in changes:
+                _set_assist_exposed(self.hass, new_id, changes["assist_exposed"])
+        except Exception as err:  # noqa: BLE001
+            return {"error": f"Could not update entity: {err}"}
+        return {
+            "ok": True,
+            "entity_id": new_id,
+            "_undo": {"type": "entity", "entity_id": new_id, "changes": previous},
+        }
 
     async def _apply_helper_change(self, change: PendingChange) -> dict[str, Any]:
         p = change.payload
@@ -1841,92 +2529,187 @@ class ToolRegistry:
                 item = await coll.async_create_item(config)
             except Exception as err:  # noqa: BLE001
                 return {"error": f"Could not create helper: {err}"}
-            return {"ok": True, "entity_id": f"{domain}.{item['id']}"}
+            entity_id = er.async_get(self.hass).async_get_entity_id(
+                domain, domain, item["id"]
+            ) or f"{domain}.{item['id']}"
+            return {
+                "ok": True,
+                "entity_id": entity_id,
+                "_undo": {"type": "helper", "op": "delete", "domain": domain, "item_id": item["id"]},
+            }
 
         entity_id = p["entity_id"]
+        domain = entity_id.split(".", 1)[0]
         resolved = self._helper_item(entity_id)
         if isinstance(resolved, dict):
             return resolved
         coll, item = resolved
+        old_config = {k: v for k, v in item.items() if k != "id"}
         try:
             if change.kind == "helper_update":
                 config = {k: v for k, v in p["config"].items() if k != "id"}
                 await coll.async_update_item(item["id"], config)
+                undo = {
+                    "type": "helper", "op": "update", "domain": domain,
+                    "item_id": item["id"], "config": old_config,
+                }
             else:  # helper_delete
                 await coll.async_delete_item(item["id"])
+                undo = {"type": "helper", "op": "create", "domain": domain, "config": old_config}
         except Exception as err:  # noqa: BLE001
             return {"error": f"Could not {change.kind.split('_')[1]} helper: {err}"}
-        return {"ok": True, "entity_id": entity_id}
+        return {"ok": True, "entity_id": entity_id, "_undo": undo}
 
-    async def _apply_automation_change(
-        self, change: PendingChange
-    ) -> dict[str, Any]:
-        path = self.hass.config.path("automations.yaml")
-        try:
-            automations = await self.hass.async_add_executor_job(
-                _read_automations_yaml, path
-            )
-        except Exception as err:  # noqa: BLE001
-            return {"error": f"Could not read automations.yaml: {err}"}
+# domain → (file in the config dir, top-level shape). Lists are keyed by each
+# item's `id`; scripts.yaml is a mapping keyed by script_id.
+_YAML_COLLECTIONS: dict[str, tuple[str, str]] = {
+    "automation": ("automations.yaml", "list"),
+    "script": ("scripts.yaml", "dict"),
+    "scene": ("scenes.yaml", "list"),
+}
 
-        if change.kind == "automation_create":
-            new_config = dict(change.payload["config"])
-            if not new_config.get("id"):
-                new_config["id"] = str(int(time.time() * 1000))
-            automations.append(new_config)
-            ident = new_config["id"]
-        elif change.kind == "automation_update":
-            target_id = str(change.payload["automation_id"])
-            for i, a in enumerate(automations):
-                if str(a.get("id")) == target_id:
-                    automations[i] = change.payload["config"]
-                    break
-            else:
-                return {"error": f"Automation no longer exists: {target_id}"}
-            ident = target_id
-        else:  # automation_delete
-            target_id = str(change.payload["automation_id"])
-            before = len(automations)
-            automations = [a for a in automations if str(a.get("id")) != target_id]
-            if len(automations) == before:
-                return {"error": f"Automation no longer exists: {target_id}"}
-            ident = target_id
 
-        try:
-            await self.hass.async_add_executor_job(
-                _write_yaml_atomic, path, automations
-            )
-        except Exception as err:  # noqa: BLE001
-            return {"error": f"Could not write automations.yaml: {err}"}
+def _read_yaml_collection(path: str, shape: str) -> list | dict:
+    empty: list | dict = [] if shape == "list" else {}
+    if not os.path.exists(path):
+        return empty
+    with open(path, encoding="utf-8") as f:
+        data = yaml_lib.safe_load(f)
+    if data is None:
+        return empty
+    if not isinstance(data, list if shape == "list" else dict):
+        raise ValueError(f"{os.path.basename(path)} is not a {shape}")
+    return data
 
-        try:
-            await self.hass.services.async_call(
-                "automation", "reload", {}, blocking=True
-            )
-        except Exception as err:  # noqa: BLE001
-            return {"error": f"Wrote file but reload failed: {err}"}
 
-        # Verify the automation actually loaded into HA. If not, the user's
-        # configuration.yaml is missing `automation: !include automations.yaml`
-        # — surface a clear, actionable error instead of pretending success.
-        if change.kind in ("automation_create", "automation_update"):
-            target_id = str(ident)
-            loaded = any(
-                str(s.attributes.get("id")) == target_id
-                for s in self.hass.states.async_all("automation")
-            )
-            if not loaded:
-                return {
-                    "error": (
-                        "Wrote automations.yaml but HA didn't load the "
-                        "automation. Your configuration.yaml is probably "
-                        "missing `automation: !include automations.yaml`. "
-                        "Add that line and restart HA."
-                    )
-                }
+def _yaml_get(data: list | dict, shape: str, item_id: str) -> dict[str, Any] | None:
+    if shape == "dict":
+        return data.get(item_id)
+    return next((x for x in data if str(x.get("id")) == item_id), None)
 
-        return {"ok": True, "automation_id": ident, "kind": change.kind}
 
+def _yaml_set(data: list | dict, shape: str, item_id: str, config: dict[str, Any] | None) -> None:
+    """In place: replace/append the item, or remove it when config is None."""
+    if shape == "dict":
+        if config is None:
+            data.pop(item_id, None)
+        else:
+            data[item_id] = config
+        return
+    idx = next((i for i, x in enumerate(data) if str(x.get("id")) == item_id), None)
+    if config is None:
+        if idx is not None:
+            del data[idx]
+    elif idx is None:
+        data.append(config)
+    else:
+        data[idx] = config
+
+
+def _entity_snapshot(
+    entry: er.RegistryEntry, keys: dict[str, Any], hass: HomeAssistant | None = None
+) -> dict[str, Any]:
+    """The entry's current values for the given change keys (JSON-safe)."""
+    current: dict[str, Any] = {
+        "name": entry.name,
+        "icon": entry.icon,
+        "area_id": entry.area_id,
+        "labels": sorted(entry.labels),
+        "disabled_by": entry.disabled_by.value if entry.disabled_by else None,
+        "hidden_by": entry.hidden_by.value if entry.hidden_by else None,
+        "entity_id": entry.entity_id,
+        "aliases": [a for a in entry.aliases if isinstance(a, str)],
+    }
+    if "assist_exposed" in keys and hass is not None:
+        current["assist_exposed"] = _assist_exposed(hass, entry.entity_id)
+    return {k: current[k] for k in keys}
+
+
+def _assist_exposed(hass: HomeAssistant, entity_id: str) -> bool:
+    from homeassistant.components.homeassistant import exposed_entities
+
+    try:
+        return exposed_entities.async_should_expose(hass, "conversation", entity_id)
+    except KeyError:  # homeassistant component not set up (tests)
+        return False
+
+
+def _set_assist_exposed(hass: HomeAssistant, entity_id: str, exposed: bool) -> None:
+    from homeassistant.components.homeassistant import exposed_entities
+
+    exposed_entities.async_expose_entity(hass, "conversation", entity_id, exposed)
+
+
+def _entity_kwargs(changes: dict[str, Any]) -> dict[str, Any]:
+    """Map stored (JSON) entity changes onto async_update_entity kwargs."""
+    kwargs: dict[str, Any] = {}
+    for key, value in changes.items():
+        if key == "assist_exposed":
+            continue  # not a registry field; see _set_assist_exposed
+        if key == "entity_id":
+            kwargs["new_entity_id"] = value
+        elif key == "aliases":
+            # Keep the "computed name" alias entry HA adds by default.
+            kwargs["aliases"] = [er.COMPUTED_NAME, *value]
+        elif key == "labels":
+            kwargs["labels"] = set(value)
+        elif key == "disabled_by":
+            kwargs["disabled_by"] = er.RegistryEntryDisabler(value) if value else None
+        elif key == "hidden_by":
+            kwargs["hidden_by"] = er.RegistryEntryHider(value) if value else None
+        else:
+            kwargs[key] = value
+    return kwargs
+
+
+def _entity_area_id(hass: HomeAssistant, entry: er.RegistryEntry | None) -> str | None:
+    """The entity's own area, else its device's (as HA's UI shows it)."""
+    if entry is None:
+        return None
+    if entry.area_id:
+        return entry.area_id
+    if entry.device_id:
+        from homeassistant.helpers import device_registry as dr
+
+        device = dr.async_get(hass).async_get(entry.device_id)
+        return device.area_id if device else None
+    return None
+
+
+def _cap_json(value: Any, max_str: int = MAX_STR_CHARS, max_items: int = MAX_LIST_ITEMS) -> Any:
+    """Recursively shorten long strings and lists (for read-only output)."""
+    if isinstance(value, str):
+        if len(value) > max_str:
+            return value[:max_str] + f"… [{len(value) - max_str} more chars]"
+        return value
+    if isinstance(value, dict):
+        return {k: _cap_json(v, max_str, max_items) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        items = list(value)
+        capped = [_cap_json(v, max_str, max_items) for v in items[:max_items]]
+        if len(items) > max_items:
+            capped.append(f"… [{len(items) - max_items} more items]")
+        return capped
+    return value
+
+
+def _as_float(value: str) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_text_or_none(path: str) -> str | None:
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _remove_if_exists(path: str) -> None:
+    if os.path.exists(path):
+        os.remove(path)
 
 def _dashboard_summary(config: dict[str, Any]) -> list[dict[str, Any]]:
     """Return a compact view-by-view summary: title, path/index, and card count."""

@@ -40,13 +40,13 @@ async def main():
         await page.wait_for_timeout(500)
         await shot(page, "08_mobile_empty")
 
-        # Open the sidebar drawer.
+        # Back to the chat list page.
         await page.evaluate(
-            """({el}) => el.shadowRoot.querySelector('.menu-toggle').click()""",
+            """({el}) => el.shadowRoot.querySelector('#back').click()""",
             {"el": handle},
         )
         await page.wait_for_timeout(400)
-        await shot(page, "09_mobile_sidebar")
+        await shot(page, "09_mobile_list")
 
         # Close + send a message
         await page.evaluate(

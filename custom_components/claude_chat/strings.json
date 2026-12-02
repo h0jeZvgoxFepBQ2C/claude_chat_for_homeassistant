@@ -3,16 +3,21 @@
     "step": {
       "user": {
         "title": "Claude Chat",
-        "description": "Enter your Anthropic API key. Get one at console.anthropic.com.",
+        "description": "Enter an Anthropic API key (console.anthropic.com) to chat in the Home Assistant panel. Without a key you can still use the tools from claude.ai or Claude Desktop with your Claude subscription: turn on MCP below, then add Home Assistant's \"Model Context Protocol Server\" integration and pick \"Claude Chat (full access)\".",
         "data": {
-          "api_key": "API key",
-          "model": "Model"
+          "api_key": "API key (optional with MCP)",
+          "model": "Default model",
+          "mcp_enabled": "Offer the tools over MCP (claude.ai, Claude Desktop)"
+        },
+        "data_description": {
+          "mcp_enabled": "Registers the tools as an LLM API named \"Claude Chat (full access)\". HA's Model Context Protocol Server integration serves it to MCP clients (admin users only). Changes are still staged and need your approval."
         }
       }
     },
     "error": {
       "invalid_auth": "Invalid API key",
-      "cannot_connect": "Could not reach the Anthropic API"
+      "cannot_connect": "Could not reach the Anthropic API",
+      "key_or_mcp": "Enter an API key, or turn on MCP to use Claude through your subscription."
     },
     "abort": {
       "single_instance_allowed": "Claude Chat is already configured"
@@ -22,10 +27,21 @@
     "step": {
       "init": {
         "title": "Claude Chat options",
+        "description": "Without an API key the panel's chat is off; changes staged from claude.ai still show up there for approval.",
         "data": {
-          "model": "Model"
+          "api_key": "API key (optional with MCP)",
+          "model": "Default model",
+          "mcp_enabled": "Offer the tools over MCP (claude.ai, Claude Desktop)"
+        },
+        "data_description": {
+          "mcp_enabled": "Registers the tools as an LLM API named \"Claude Chat (full access)\". Then add HA's Model Context Protocol Server integration and select it there. Admin users only."
         }
       }
+    },
+    "error": {
+      "invalid_auth": "Invalid API key",
+      "cannot_connect": "Could not reach the Anthropic API",
+      "key_or_mcp": "Enter an API key, or turn on MCP to use Claude through your subscription."
     }
   }
 }

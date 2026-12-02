@@ -1,14 +1,17 @@
 """Anthropic API client wrapper with streaming + tool-use loop."""
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
-from typing import Any, AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from anthropic import AsyncAnthropic
 
 from .const import DEFAULT_MAX_TOKENS, MAX_TURNS_PER_REQUEST
 from .media import to_api_content
+from .pricing import usage_from_response
 from .storage import Message
 from .tools import TOOL_DEFINITIONS, ToolRegistry
 
@@ -26,7 +29,7 @@ Rules:
   entity_ids. Use list_lovelace_resources to see if custom cards (mushroom, \
   mini-graph-card, etc.) are available — only use them if they're listed.
 - ALL propose_* tools (dashboards, service calls, automations, scripts, \
-  input helpers) STAGE changes for the user to review. They do NOT apply \
+  scenes, helpers, entity settings) STAGE changes for the user to review. They do NOT apply \
   immediately. Do not say "done" until the user has approved.
 - If you propose a revised change for the SAME target (same dashboard \
   url_path, same automation_id, etc.), the older pending change is \
@@ -71,7 +74,22 @@ Rules:
   or "what happened when Y", start with these. list_repairs shows the open \
   Repairs issues (incl. Spook's unknown-entity/area/service findings) — use \
   it when the user asks about repairs, warnings, or broken references, and \
-  then fix them via the normal propose_* tools.
+  then fix them via the normal propose_* tools. get_error_log shows HA's \
+  system log (errors/warnings with tracebacks) — check it when an \
+  integration, device or automation misbehaves.
+- For scenes from scenes.yaml: list_scenes, get_scene, then \
+  propose_scene_create / _update / _delete. Updates replace the FULL \
+  config — include every entity you want to keep.
+- For entity cleanup: list_orphaned_entities finds stale registry entries \
+  (often the cause of Spook's "unknown entity" repairs); \
+  propose_entity_remove removes those. propose_entity_update renames, \
+  assigns area/labels (list_areas / list_labels for ids), sets icon, or \
+  disables/hides an entity. If you change an entity_id, references to the \
+  old id are NOT updated — find the automations/scripts/scenes/dashboards \
+  that use it and stage those updates too.
+- Applied changes (except service calls and entity removal) show an Undo \
+  button on their card. "↩ reverted" in the session state means the user \
+  undid that change — it is no longer in effect.
 - When proposing a dashboard change, ALWAYS use propose_dashboard_view_update \
   (not propose_dashboard_update). Call get_dashboard(summary=true) to see \
   view paths, then get_dashboard_view to fetch the single view to modify, \
@@ -101,12 +119,22 @@ EventEmitter = Callable[[EventType], Awaitable[None]]
 # list_models() below, so new model releases show up without a new release
 # of this integration.
 AVAILABLE_MODELS = [
-    {"id": "claude-haiku-4-5", "name": "Haiku 4.5"},
-    {"id": "claude-sonnet-5", "name": "Sonnet 5"},
-    {"id": "claude-opus-5", "name": "Opus 5"},
+    {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+    {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5"},
+    {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5"},
 ]
 
 MODELS_CACHE_TTL = 3600  # seconds
+
+# Models whose safety classifiers can decline a request and that support
+# server-side fallback: on a decline the API re-runs the same request on the
+# model Anthropic recommends for that category, in the same stream. Other
+# models (Haiku, Opus/Sonnet 4.x) reject the parameter.
+FALLBACK_MODEL_PREFIXES = (
+    "claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5",
+)
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+TITLE_MODEL = "claude-haiku-5-5"
 
 
 class ClaudeClient:
@@ -120,7 +148,9 @@ class ClaudeClient:
         model: str,
         tools: ToolRegistry,
     ) -> None:
-        self._client = AsyncAnthropic(api_key=api_key)
+        self._client = AsyncAnthropic(api_key=api_key or None)
+        # No key = MCP-only setup: the panel can't chat, only approve.
+        self.has_api_key = bool(api_key)
         self._default_model = model
         self._tools = tools
         self._models_cache: list[dict[str, str]] | None = None
@@ -144,7 +174,7 @@ class ClaudeClient:
         try:
             page = await self._client.models.list(limit=100)
             models = [
-                {"id": m.id, "name": m.display_name}
+                {"id": m.id, "name": m.display_name, "efforts": _effort_levels(m)}
                 for m in page.data
                 if m.id.startswith("claude")
             ]
@@ -157,15 +187,24 @@ class ClaudeClient:
         self._models_cache_at = now
         return models
 
-    async def summarize_title(self, user_text: str) -> str:
+    async def summarize_title(
+        self,
+        user_text: str,
+        on_usage: Callable[[str, dict[str, int]], None] | None = None,
+    ) -> str:
         """Quick non-streaming call to title a chat session."""
         try:
             resp = await self._client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model=TITLE_MODEL,
                 max_tokens=30,
+                # Haiku 5.5 thinks by default — with 30 tokens that could
+                # leave nothing for the title.
+                thinking={"type": "disabled"},
                 system=TITLE_PROMPT,
                 messages=[{"role": "user", "content": user_text[:500]}],
             )
+            if on_usage is not None and getattr(resp, "usage", None) is not None:
+                on_usage(TITLE_MODEL, usage_from_response(resp.usage))
             blocks = resp.content
             for b in blocks:
                 if getattr(b, "type", None) == "text":
@@ -174,18 +213,32 @@ class ClaudeClient:
             _LOGGER.exception("Title summarization failed")
         return ""
 
+    def _supports_effort(self, model: str, effort: str) -> bool:
+        """Only send effort a model is known to accept (older ones 400)."""
+        for m in self._models_cache or []:
+            if m["id"] == model:
+                return effort in (m.get("efforts") or [])
+        return False
+
     async def stream_chat(
         self,
         history: list[Message],
         session_id: str,
         emit: EventEmitter,
         model: str | None = None,
+        effort: str | None = None,
+        on_usage: Callable[[str, dict[str, int]], None] | None = None,
     ) -> list[Message]:
         """Run a tool-use loop, streaming events to `emit`.
 
         Returns the new messages appended (assistant turns + tool_result turns).
+        `on_usage(model, counters)` is called after every API call.
         """
         active_model = model or self._default_model
+        extra: dict[str, Any] = {}
+        if effort and self._supports_effort(active_model, effort):
+            # extra_body: works on SDK versions that predate output_config.
+            extra["extra_body"] = {"output_config": {"effort": effort}}
         api_messages = _to_api_messages(history, self._tools.hass, session_id)
         new_messages: list[Message] = []
 
@@ -211,82 +264,54 @@ class ClaudeClient:
             assistant_blocks: list[dict[str, Any]] = []
             stop_reason: str | None = None
 
-            async with self._client.messages.stream(
+            uses_fallback = active_model.startswith(FALLBACK_MODEL_PREFIXES)
+            stream_api = self._client.beta.messages if uses_fallback else self._client.messages
+            fallback_kwargs = (
+                {"betas": [FALLBACK_BETA], "fallbacks": "default"} if uses_fallback else {}
+            )
+            async with stream_api.stream(
                 model=active_model,
                 max_tokens=DEFAULT_MAX_TOKENS,
                 system=system_blocks,
                 tools=tools_with_cache,
-                messages=api_messages,
+                messages=_with_history_breakpoint(api_messages),
+                **extra,
+                **fallback_kwargs,
             ) as stream:
-                current_block_index: int | None = None
-                current_block: dict[str, Any] | None = None
-                tool_input_buffer: str = ""
-
+                # Live events only drive the UI (text deltas, tool chips).
                 async for event in stream:
                     etype = event.type
-
-                    if etype == "content_block_start":
-                        current_block_index = event.index
+                    if etype == "content_block_start" and event.content_block.type == "tool_use":
                         block = event.content_block
-                        if block.type == "text":
-                            current_block = {"type": "text", "text": ""}
-                        elif block.type == "tool_use":
-                            current_block = {
-                                "type": "tool_use",
-                                "id": block.id,
-                                "name": block.name,
-                                "input": {},
-                            }
-                            tool_input_buffer = ""
-                            await emit(
-                                {
-                                    "type": "tool_use_start",
-                                    "id": block.id,
-                                    "name": block.name,
-                                }
-                            )
-                        else:
-                            current_block = {"type": block.type}
+                        await emit({"type": "tool_use_start", "id": block.id, "name": block.name})
+                    elif (
+                        etype == "content_block_delta"
+                        and event.delta.type == "text_delta"
+                    ):
+                        await emit({"type": "text_delta", "text": event.delta.text})
 
-                    elif etype == "content_block_delta":
-                        delta = event.delta
-                        if delta.type == "text_delta" and current_block:
-                            current_block["text"] += delta.text
-                            await emit({"type": "text_delta", "text": delta.text})
-                        elif delta.type == "input_json_delta" and current_block:
-                            tool_input_buffer += delta.partial_json
+                # The content blocks we store and send back come from the SDK's
+                # accumulated message — never rebuilt by hand. Current models
+                # emit `thinking` blocks by default (adaptive thinking), and
+                # those must be passed back unchanged, signature included, or
+                # the next tool-loop turn fails with a 400.
+                final = await stream.get_final_message()
 
-                    elif etype == "content_block_stop":
-                        if current_block is not None:
-                            if current_block["type"] == "tool_use":
-                                import json
-
-                                try:
-                                    current_block["input"] = (
-                                        json.loads(tool_input_buffer)
-                                        if tool_input_buffer
-                                        else {}
-                                    )
-                                except json.JSONDecodeError:
-                                    current_block["input"] = {}
-                            assistant_blocks.append(current_block)
-                        current_block = None
-                        current_block_index = None
-
-                    elif etype == "message_delta":
-                        if event.delta.stop_reason:
-                            stop_reason = event.delta.stop_reason
-
-                    elif etype == "message_stop":
-                        pass
-
-            # If truncated mid-block, flush any completed text so it's saved,
-            # but drop partial tool_use blocks (the tool was never called).
-            if current_block is not None:
-                if current_block["type"] == "text" and current_block.get("text"):
-                    assistant_blocks.append(current_block)
-                # Partial tool_use: discard — tool_use_start was already streamed
-                # to the frontend but the done-event re-render will clean it up.
+            stop_reason = final.stop_reason
+            # After a fallback, `model` names the model that actually answered.
+            served_by = getattr(final, "model", None) or active_model
+            if on_usage is not None and getattr(final, "usage", None) is not None:
+                on_usage(served_by, usage_from_response(final.usage))
+            assistant_blocks = _after_fallback(
+                [_block_to_param(b) for b in final.content]
+            )
+            if any(b.get("type") == "fallback" for b in assistant_blocks):
+                await emit({"type": "fallback", "model": served_by})
+            if stop_reason == "max_tokens":
+                # Truncated mid tool_use: the tool was never called — drop it
+                # (tool_use_start was already streamed, but the done-event
+                # re-render cleans the chip up). Keep text that made it out.
+                assistant_blocks = [b for b in assistant_blocks if b["type"] != "tool_use"]
 
             assistant_msg = Message(role="assistant", content=assistant_blocks)
             new_messages.append(assistant_msg)
@@ -304,6 +329,16 @@ class ClaudeClient:
                         "Response truncated (max_tokens limit reached). "
                         "Please try again — if this recurs, reduce the size of "
                         "the request or contact support."
+                    ),
+                })
+                break
+
+            if stop_reason == "refusal":
+                await emit({
+                    "type": "error",
+                    "error": (
+                        "Claude declined this request (safety filter). Try "
+                        "rephrasing it, or pick another model."
                     ),
                 })
                 break
@@ -359,12 +394,29 @@ def _session_state_block(store, session_id: str) -> str:
     session = store.get(session_id) if store else None
     if not session or not session.pending_changes:
         return ""
-    icon = {"accepted": "✓", "rejected": "✗", "pending": "⏳"}
+    icon = {"accepted": "✓", "rejected": "✗", "pending": "⏳", "reverted": "↩"}
     lines = ["[Session state — status of past proposals in this chat]"]
     for c in session.pending_changes:
         prefix = icon.get(c.status, "?")
         lines.append(f"{prefix} {c.status}: {c.summary} ({c.kind})")
     return "\n".join(lines)
+
+
+def _block_to_param(block: Any) -> dict[str, Any]:
+    """An SDK response content block as a JSON-safe request param."""
+    return block.model_dump(mode="json", exclude_none=True)
+
+
+def _is_broken_block(block: dict[str, Any]) -> bool:
+    """Blocks stored by releases <= 0.8.0, which kept only `{"type": …}` for
+    anything that wasn't text/tool_use. The API rejects them (e.g. thinking
+    without `thinking`/`signature`), so they are skipped when replaying."""
+    btype = block.get("type")
+    if btype == "thinking":
+        return "signature" not in block
+    if btype == "redacted_thinking":
+        return "data" not in block
+    return set(block) == {"type"}
 
 
 def _to_api_messages(history: list[Message], hass, session_id: str) -> list[dict[str, Any]]:
@@ -376,12 +428,19 @@ def _to_api_messages(history: list[Message], hass, session_id: str) -> list[dict
     """
     import json as _json
 
+    history = _omit_old_results(history)
     out = []
     for m in history:
         content = m.content
+        if m.role == "assistant":
+            content = [b for b in content if not _is_broken_block(b)]
+            if not content:
+                continue
         if any(b.get("type") == "image_ref" for b in content):
             content = to_api_content(hass, session_id, content)
         out.append({"role": m.role, "content": content})
+
+    out = _repair_tool_pairs(out)
 
     # Build tool_use_id → tool_name map from all assistant messages.
     id_to_name: dict[str, str] = {}
@@ -412,15 +471,180 @@ def _to_api_messages(history: list[Message], hass, session_id: str) -> list[dict
             dashboard_positions.setdefault(url_path, []).append((i, j))
 
     # Replace all but the last occurrence with a lightweight stub.
+    first_edit: int | None = None
     for positions in dashboard_positions.values():
         for (i, j) in positions[:-1]:
+            first_edit = i if first_edit is None else min(first_edit, i)
             # Build new content list and entry to avoid mutating shared Message objects.
             old_entry = out[i]
             new_blocks = list(old_entry["content"])
             new_blocks[j] = {**new_blocks[j], "content": '{"note":"earlier fetch superseded"}'}
             out[i] = {"role": old_entry["role"], "content": new_blocks}
 
+    # Thinking blocks produced after an edited message no longer match their
+    # prefix (newer models reject them with a 400) — drop them.
+    if first_edit is not None:
+        for k in range(first_edit + 1, len(out)):
+            if out[k]["role"] == "assistant":
+                kept = [b for b in out[k]["content"]
+                        if b.get("type") not in ("thinking", "redacted_thinking")]
+                out[k] = {"role": "assistant", "content": kept}
+
     return out
+
+
+# Tool results / images older than the previous request are replaced with a
+# short placeholder: they stay in the session forever and would otherwise be
+# re-sent (and billed) with every later message. Claude re-calls the tool if
+# it still needs the data.
+OMIT_RESULT_CHARS = 1_500
+
+
+def _is_user_turn(m: Message) -> bool:
+    """A message the user typed (not a tool_result carrier)."""
+    return m.role == "user" and not any(b.get("type") == "tool_result" for b in m.content)
+
+
+def _omit_old_results(history: list[Message]) -> list[Message]:
+    """Shrink large tool results and images from before the previous request.
+
+    Changing an earlier message invalidates the thinking blocks produced
+    after it (newer models reject them with a 400), so from the first
+    omission on, assistant thinking blocks are dropped as well. Results of
+    the previous request stay intact so a follow-up like "yes, do it" works
+    without re-fetching. Stored messages are never mutated.
+    """
+    user_turns = [i for i, m in enumerate(history) if _is_user_turn(m)]
+    if len(user_turns) < 3:  # current + previous request only
+        return history
+    boundary = user_turns[-2]  # start of the previous request
+    names = {
+        b["id"]: b.get("name", "tool")
+        for m in history if m.role == "assistant"
+        for b in m.content if b.get("type") == "tool_use"
+    }
+    out: list[Message] = []
+    edited = False
+    for i, m in enumerate(history):
+        content = m.content
+        if i < boundary and m.role == "user":
+            new = [_omit_block(b, names) for b in content]
+            if any(a is not b for a, b in zip(new, content, strict=True)):
+                edited = True
+                content = new
+        elif edited and m.role == "assistant":
+            content = [b for b in content if b.get("type") not in ("thinking", "redacted_thinking")]
+        out.append(m if content is m.content else dataclasses.replace(m, content=content))
+    return out
+
+
+def _omit_block(block: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    btype = block.get("type")
+    if btype == "image_ref":
+        return {"type": "text", "text": "[image from an earlier message omitted]"}
+    if btype != "tool_result" or block.get("is_error"):
+        return block
+    content = block.get("content")
+    size = len(content) if isinstance(content, str) else len(str(content))
+    if size <= OMIT_RESULT_CHARS:
+        return block
+    name = names.get(block.get("tool_use_id"), "tool")
+    return {
+        **block,
+        "content": (
+            f'{{"omitted": "{name} result from an earlier request ({size} chars) '
+            'removed to save tokens — call the tool again if you need it"}'
+        ),
+    }
+
+
+def _after_fallback(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Apply the API's echo rule for a mid-output fallback.
+
+    Before the last `fallback` block, thinking / tool_use (and unpaired
+    server_tool_use) blocks of the declined model are dropped — those tools
+    never ran. The `fallback` block itself stays exactly where it is: the
+    API uses its position to validate the thinking around it.
+    """
+    last = max((i for i, b in enumerate(blocks) if b.get("type") == "fallback"), default=None)
+    if last is None:
+        return blocks
+    dropped = {"thinking", "redacted_thinking", "tool_use", "server_tool_use"}
+    return [b for i, b in enumerate(blocks) if i >= last or b.get("type") not in dropped]
+
+
+def _effort_levels(model_info: Any) -> list[str]:
+    """Effort levels a model supports, from the Models API capabilities."""
+    effort = getattr(getattr(model_info, "capabilities", None), "effort", None)
+    if effort is None or not getattr(effort, "supported", False):
+        return []
+    return [
+        level for level in ("low", "medium", "high", "xhigh", "max")
+        if getattr(getattr(effort, level, None), "supported", False)
+    ]
+
+
+def _with_history_breakpoint(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copy of `messages` with a cache breakpoint on the last block.
+
+    Without it only tools + system prompt were cached, so every tool-loop
+    turn and every follow-up request paid full price for the whole history.
+    Uses 1 of the 4 allowed breakpoints (tools and system use the others).
+    Stored messages are never mutated.
+    """
+    if not messages or not messages[-1]["content"]:
+        return messages
+    last = messages[-1]
+    content = list(last["content"])
+    content[-1] = {**content[-1], "cache_control": {"type": "ephemeral"}}
+    return [*messages[:-1], {**last, "content": content}]
+
+
+def _repair_tool_pairs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Make every tool_use have its tool_result in the very next message.
+
+    Sessions stored before append_messages existed could end up with a
+    dangling tool_use (stream cancelled while saving), which the API rejects
+    for every later request. Missing results are filled with an "interrupted"
+    error; tool_results whose tool_use isn't in the preceding assistant
+    message are dropped.
+    """
+    out: list[dict[str, Any]] = []
+    expected: list[str] = []  # tool_use ids of the previous assistant message
+    for entry in messages:
+        content = list(entry["content"])
+        if entry["role"] == "user":
+            content = [
+                b for b in content
+                if not (isinstance(b, dict) and b.get("type") == "tool_result"
+                        and b.get("tool_use_id") not in expected)
+            ]
+            have = {b.get("tool_use_id") for b in content
+                    if isinstance(b, dict) and b.get("type") == "tool_result"}
+            content = _interrupted_results([i for i in expected if i not in have]) + content
+            expected = []
+            if content:
+                out.append({"role": "user", "content": content})
+            continue
+        if expected:
+            out.append({"role": "user", "content": _interrupted_results(expected)})
+        expected = [b["id"] for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+        out.append({"role": entry["role"], "content": content})
+    if expected:
+        out.append({"role": "user", "content": _interrupted_results(expected)})
+    return out
+
+
+def _interrupted_results(ids: list[str]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "tool_result",
+            "tool_use_id": i,
+            "is_error": True,
+            "content": "Interrupted: this tool call never returned a result.",
+        }
+        for i in ids
+    ]
 
 
 def _stringify_tool_result(result: Any) -> str:

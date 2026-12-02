@@ -1,6 +1,6 @@
 """E2E check: chat scrolls to bottom when opening a long session,
-after navigating away and back (panel re-created, auto-select), and
-after a full reload.
+after navigating away and back to its URL (panel re-created), and
+after a full reload of /claude-chat/<id>.
 
 Prereqs: make ha-up, onboarding done, integration configured.
 Usage: .venv/bin/python dev/scripts/test_scroll.py
@@ -82,31 +82,26 @@ async def main() -> None:
         await login_if_needed(page)
         await wait_panel(page)
 
-        # 1. Open a long session (like clicking it in the sidebar) and bump it
-        #    to the top of the list (rename touches updated_at) so the later
-        #    auto-select steps pick it — the realistic re-entry scenario.
-        ok = await page.evaluate(
+        # 1. Open a long session from the list (navigates to /claude-chat/<id>).
+        session_id = await page.evaluate(
             f"""async () => {{
               const p = ({PANEL_JS})();
               const target = p._sessions.find(s => (s.message_count ?? 1) !== 0 && /front door/i.test(s.title));
-              if (!target) return false;
-              await p._selectSession(target.id);
-              await p._send('claude_chat/rename_session', {{
-                session_id: target.id, title: p._activeSession.title,
-              }});
-              return true;
+              if (!target) return null;
+              p._navigate('/' + target.id);
+              return target.id;
             }}"""
         )
-        if not ok:
+        if not session_id:
             print("✗ no long test session found")
             sys.exit(2)
-        await page.wait_for_timeout(800)
+        await page.wait_for_timeout(1500)
         if not report("open long session", await scroll_state(page)):
             failures += 1
 
-        # 2. Navigate to another HA panel and back — the panel element is
-        #    re-created and auto-selects the most recent session.
-        for path in ("/config/dashboard", "/claude-chat"):
+        # 2. Navigate to another HA panel and back to the chat URL — the panel
+        #    element is re-created and must land at the bottom again.
+        for path in ("/config/dashboard", f"/claude-chat/{session_id}"):
             await page.evaluate(
                 """(p) => {
                   history.pushState(null, '', p);
@@ -116,14 +111,14 @@ async def main() -> None:
             )
             await page.wait_for_timeout(1500)
         await wait_panel(page)
-        if not report("navigate away and back (auto-select)", await scroll_state(page)):
+        if not report("navigate away and back", await scroll_state(page)):
             failures += 1
 
         # 3. Full page reload straight into the panel.
-        await page.goto(f"{HA_URL}/claude-chat", wait_until="domcontentloaded")
+        await page.goto(f"{HA_URL}/claude-chat/{session_id}", wait_until="domcontentloaded")
         await wait_panel(page)
         await page.wait_for_timeout(800)
-        if not report("after full reload (auto-select)", await scroll_state(page)):
+        if not report("after full reload", await scroll_state(page)):
             failures += 1
 
         await browser.close()

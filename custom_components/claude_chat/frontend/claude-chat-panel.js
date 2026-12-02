@@ -5,6 +5,12 @@
 
 import "./marked.min.js";
 
+// Bumped (v2) when the default model changed to Opus 5.5 so earlier picks
+// don't silently keep the old model; the user re-picks via the ⋮ menu.
+const MODEL_STORAGE_KEY = "claude_chat:model:v2";
+const EFFORT_STORAGE_KEY = "claude_chat:effort";
+const EFFORT_LABELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+
 const STYLES = `
   :host {
     display: flex;
@@ -20,75 +26,85 @@ const STYLES = `
     font-family: var(--paper-font-body1_-_font-family, "Roboto", sans-serif);
   }
 
-  /* ===== Sidebar ===== */
-  .sidebar {
-    width: 280px;
-    border-right: 1px solid var(--divider-color);
-    display: flex;
-    flex-direction: column;
-    background: var(--card-background-color);
-    flex-shrink: 0;
-    z-index: 2;
+  /* ===== Pages: list ⇄ chat (like HA's settings pages) ===== */
+  .page { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+  :host([data-view="list"]) .main { display: none; }
+  :host([data-view="chat"]) .list-page { display: none; }
+  .toolbar {
+    height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 4px;
+    padding: 0 8px; border-bottom: 1px solid var(--divider-color);
+    background: var(--app-header-background-color, var(--card-background-color));
+    color: var(--app-header-text-color, var(--primary-text-color));
   }
-  .sidebar-backdrop {
-    display: none;
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 1;
+  .icon-btn {
+    width: 48px; height: 48px; border-radius: 50%; border: none; flex-shrink: 0;
+    background: transparent; color: inherit; cursor: pointer;
+    display: grid; place-items: center; padding: 0;
   }
-  .menu-toggle,
-  .ha-menu-btn {
-    display: none;
-    background: transparent;
-    border: none;
-    color: inherit;
-    padding: 4px 8px;
-    cursor: pointer;
-    font-size: 22px;
-    line-height: 1;
+  .icon-btn:hover { background: rgba(127,127,127,0.15); }
+  .icon-btn svg { width: 24px; height: 24px; fill: currentColor; }
+  .toolbar-title { flex: 1; min-width: 0; padding-left: 8px; font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar-title small { display: block; font-size: 12px; line-height: 1.2; color: var(--secondary-text-color); }
+  .toolbar-title.two-line { font-size: 17px; line-height: 1.3; }
+  .toolbar-search { flex: 1; min-width: 0; font-size: 16px; border: none; background: none; color: inherit; outline: none; padding: 0 4px; }
+  .list-scroll { flex: 1; overflow-y: auto; padding-bottom: 96px; }
+  .list-group { padding: 18px 16px 6px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color); }
+  .list-divider { height: 8px; border-top: 1px solid var(--divider-color); margin-top: 8px; }
+  .session-row {
+    display: flex; align-items: center; gap: 16px; width: 100%; padding: 12px 16px;
+    border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
   }
-  .menu-toggle svg,
-  .ha-menu-btn svg { width: 24px; height: 24px; display: block; fill: currentColor; }
-  .sidebar header {
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--divider-color);
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .session-row:hover { background: rgba(127,127,127,0.1); }
+  .session-avatar {
+    width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+    display: grid; place-items: center; color: white; background: var(--primary-color);
   }
-  .sidebar header h2 {
-    margin: 0;
-    flex: 1;
-    font-size: 16px;
-    font-weight: 500;
+  .session-avatar svg { width: 22px; height: 22px; fill: currentColor; }
+  .session-text { flex: 1; min-width: 0; }
+  .session-title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session-meta { font-size: 14px; color: var(--secondary-text-color); }
+  .session-badge {
+    font-size: 12px; font-weight: 500; white-space: nowrap; padding: 1px 8px; border-radius: 10px;
+    color: var(--warning-color, #ff9800); border: 1px solid currentColor;
   }
-  .session-list { flex: 1; overflow-y: auto; padding: 8px; }
-  .session {
-    padding: 10px 12px;
-    border-radius: 8px;
-    cursor: pointer;
-    margin-bottom: 4px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .session-chevron { color: var(--secondary-text-color); font-size: 20px; }
+  .session-row .session-delete { width: 40px; height: 40px; color: var(--secondary-text-color); opacity: 0; }
+  .session-row:hover .session-delete, .session-row:focus-within .session-delete { opacity: 1; }
+  .session-row .session-delete:hover { color: var(--error-color, #db4437); }
+  @media (hover: none) { .session-row .session-delete { opacity: 1; } }
+  .overflow-menu button[disabled] { opacity: 0.5; cursor: default; }
+  .toolbar { position: relative; }
+  .list-empty { padding: 48px 16px; text-align: center; color: var(--secondary-text-color); }
+  .list-notice { margin: 12px 16px 0; padding: 10px 12px; border-radius: 8px; font-size: 14px; background: var(--secondary-background-color); color: var(--secondary-text-color); }
+  :host([data-no-chat]) .composer-row,
+  :host([data-no-chat]) #attachments,
+  :host([data-no-chat]) #new-chat,
+  :host([data-no-chat]) .user-actions { display: none; }
+  .fab {
+    position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    height: 56px; padding: 0 20px 0 16px; border-radius: 16px; border: none; cursor: pointer;
+    background: var(--primary-color); color: var(--text-primary-color, white);
+    font: 500 15px var(--paper-font-body1_-_font-family, "Roboto", sans-serif);
+    display: flex; align-items: center; gap: 10px; box-shadow: 0 3px 8px rgba(0,0,0,0.3);
   }
-  .session:hover { background: var(--secondary-background-color); }
-  .session.active { background: var(--primary-color); color: white; }
-  .session.active .session-meta { color: rgba(255,255,255,0.8); }
-  .session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .session-meta { font-size: 11px; color: var(--secondary-text-color); }
-  .session-pending-dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: var(--warning-color, #ff9800);
-    flex-shrink: 0;
+  .fab svg { width: 22px; height: 22px; fill: currentColor; }
+  .overflow-menu {
+    position: absolute; top: 52px; right: 8px; z-index: 10; min-width: 240px; padding: 6px 0;
+    max-height: min(560px, calc(100dvh - 72px)); overflow-y: auto;
+    background: var(--card-background-color); border: 1px solid var(--divider-color);
+    border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.25);
   }
-  .session-delete {
-    background: none; border: none; cursor: pointer; color: inherit;
-    opacity: 0; padding: 0 4px; font-size: 16px;
+  .overflow-menu[hidden] { display: none; }
+  .overflow-menu button {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px;
+    border: none; background: none; color: var(--primary-text-color); font: inherit; font-size: 15px;
+    text-align: left; cursor: pointer;
   }
-  .session:hover .session-delete { opacity: 0.6; }
-  .session-delete:hover { opacity: 1; }
+  .overflow-menu button:hover { background: rgba(127,127,127,0.12); }
+  .overflow-menu .menu-label { padding: 8px 16px 4px; font-size: 12px; color: var(--secondary-text-color); }
+  .overflow-menu .check { width: 18px; color: var(--primary-color); }
+  .overflow-menu .sep { height: 1px; background: var(--divider-color); margin: 6px 0; }
+  .overflow-menu .danger { color: var(--error-color, #db4437); }
   button.primary {
     background: var(--primary-color);
     color: white;
@@ -102,24 +118,6 @@ const STYLES = `
 
   /* ===== Main column ===== */
   .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-  .chat-header {
-    padding: 12px 24px;
-    border-bottom: 1px solid var(--divider-color);
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .chat-header h1 { margin: 0; font-size: 16px; font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .model-picker {
-    background: var(--secondary-background-color);
-    color: var(--primary-text-color);
-    border: 1px solid var(--divider-color);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 13px;
-    cursor: pointer;
-  }
-
   /* ===== Messages ===== */
   .messages {
     flex: 1;
@@ -378,6 +376,78 @@ const STYLES = `
     text-decoration: line-through;
   }
   .pending-card.rejected .actions { display: none; }
+  .pending-card.reverted {
+    border-color: var(--divider-color);
+    background: var(--secondary-background-color);
+    opacity: 0.7;
+  }
+  .pending-card.reverted h3 { color: var(--secondary-text-color); }
+  .pending-card.reverted .actions { display: none; }
+  .pending-card .undo-actions { margin-top: 8px; }
+  .pending-card .undo {
+    background: transparent;
+    color: var(--primary-text-color);
+    border: 1px solid var(--divider-color);
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+
+  .stream-notice { align-self: center; font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
+  .user-actions { display: flex; gap: 4px; justify-content: flex-end; margin-top: 2px; font-size: 12px; opacity: 0.75; }
+  .user-actions:hover { opacity: 1; }
+  .editing-bar {
+    flex-basis: 100%; display: flex; align-items: center; gap: 8px; font-size: 13px;
+    padding: 6px 10px; border-radius: 8px; background: var(--secondary-background-color);
+  }
+  .editing-bar button { margin-left: auto; }
+
+  /* ===== Pending-approvals tray ===== */
+  .pending-tray { position: relative; }
+  .pending-tray:empty { display: none; }
+  .tray-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .tray-count { color: var(--warning-color, #ff9800); font-weight: 500; }
+  .tray-head .apply-all { margin-left: auto; }
+  button.link { background: none; border: 0; color: var(--primary-color); cursor: pointer; font: inherit; font-weight: 500; padding: 4px 6px; }
+  .tray-row { display: flex; gap: 10px; overflow-x: auto; padding: 8px 0 2px; scroll-snap-type: x proximity; }
+  .tray-card {
+    flex: 0 0 168px; scroll-snap-align: start; position: relative; cursor: pointer;
+    background: var(--card-background-color); border: 1px solid var(--divider-color);
+    border-radius: 10px; overflow: hidden;
+  }
+  .tray-card:hover, .tray-card.selected, .tray-card:focus-visible { border-color: var(--primary-color); outline: none; }
+  .tray-thumb {
+    height: 58px; padding: 6px 8px; overflow: hidden; position: relative;
+    background: var(--secondary-background-color); border-bottom: 1px solid var(--divider-color);
+    font: 9.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .tray-thumb div { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .tray-thumb::after { content: ""; position: absolute; inset: auto 0 0 0; height: 18px; background: linear-gradient(transparent, var(--secondary-background-color)); }
+  .tray-thumb .add { color: #2e7d32; } .tray-thumb .del { color: #c62828; } .tray-thumb .hunk { color: #1976d2; }
+  .tray-meta { padding: 6px 8px 8px; }
+  .tray-kind { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tray-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tray-quick { position: absolute; top: 4px; right: 4px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+  .tray-card:hover .tray-quick, .tray-card:focus-within .tray-quick { opacity: 1; }
+  @media (hover: none) { .tray-quick { opacity: 1; } }
+  .tray-quick button {
+    width: 24px; height: 24px; border-radius: 50%; cursor: pointer; font-size: 12px; padding: 0;
+    background: var(--card-background-color); border: 1px solid var(--divider-color);
+  }
+  .tray-quick .ok { color: #2e7d32; } .tray-quick .no { color: #c62828; }
+  .tray-sheet {
+    position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 5;
+    max-height: min(420px, 55vh); overflow-y: auto;
+    background: var(--card-background-color); border: 1px solid var(--divider-color);
+    border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.25);
+  }
+  .tray-sheet .pending-card { margin: 0; border: 0; box-shadow: none; }
+  .tray-close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; color: var(--secondary-text-color); cursor: pointer; font-size: 16px; }
+  .tray-jump { margin-left: auto; }
+  .pending-card.flash { animation: card-flash 1.2s; }
+  @keyframes card-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--primary-color); } 100% { box-shadow: none; } }
+  @media (prefers-reduced-motion: reduce) { .pending-card.flash { animation: none; } }
 
   /* ===== Composer ===== */
   .composer {
@@ -507,20 +577,8 @@ const STYLES = `
 
   /* ===== Mobile / narrow viewport ===== */
   @media (max-width: 720px) {
-    :host { position: relative; overflow: hidden; }
-    .menu-toggle, .ha-menu-btn { display: inline-block; }
-    .sidebar {
-      position: absolute;
-      top: 0; bottom: 0; left: 0;
-      transform: translateX(-100%);
-      transition: transform 0.2s ease;
-      box-shadow: 2px 0 12px rgba(0,0,0,0.3);
-    }
-    :host([data-sidebar-open]) .sidebar { transform: translateX(0); }
-    :host([data-sidebar-open]) .sidebar-backdrop { display: block; }
-    .chat-header { padding: 10px 14px; gap: 8px; }
-    .chat-header h1 { font-size: 15px; }
-    .model-picker { font-size: 12px; padding: 5px 6px; max-width: 130px; }
+    .toolbar-title { font-size: 18px; }
+    .toolbar-title.two-line { font-size: 15px; }
     .messages { padding: 14px; gap: 12px; }
     .message { max-width: 92%; padding: 10px 14px; }
     .tool-call { max-width: 100%; }
@@ -557,6 +615,10 @@ class ClaudeChatPanel extends HTMLElement {
     // Pending image attachments (not yet sent), shape: [{data, media_type, previewUrl}]
     this._attachments = [];
     this._dragDepth = 0;
+    // Session whose stream this element is subscribed to (send or re-attach).
+    this._streamSessionId = null;
+    this._editingLast = false;
+    try { this._effort = localStorage.getItem(EFFORT_STORAGE_KEY) || ""; } catch (_) { this._effort = ""; }
   }
 
   set hass(value) {
@@ -567,6 +629,7 @@ class ClaudeChatPanel extends HTMLElement {
       this._loadModels();
       this._loadDiagnostics();
       this._loadSessions();
+      this._applyRoute();
       // If the websocket reconnects mid-stream, the stream events are gone
       // for good (we subscribe with resubscribe:false — see _sendMessage).
       // Reset the composer and re-render from the store's persisted state.
@@ -581,7 +644,12 @@ class ClaudeChatPanel extends HTMLElement {
   get hass() { return this._hass; }
 
   set narrow(_v) {}
-  set route(_v) {}
+  set route(value) {
+    const changed = value?.path !== this._route?.path;
+    this._route = value;
+    if (changed) this._applyRoute();
+  }
+  get route() { return this._route; }
   set panel(_v) {}
 
   connectedCallback() {
@@ -604,7 +672,7 @@ class ClaudeChatPanel extends HTMLElement {
     try {
       const res = await this._send("claude_chat/list_models");
       this._models = res.models || [];
-      const saved = localStorage.getItem("claude_chat:model");
+      const saved = localStorage.getItem(MODEL_STORAGE_KEY);
       // The list is now fetched live from the Models API — a previously
       // saved id may no longer exist. Fall back to the configured default.
       const valid = (id) => id && this._models.some((m) => m.id === id);
@@ -621,7 +689,10 @@ class ClaudeChatPanel extends HTMLElement {
   async _loadDiagnostics() {
     try {
       this._diagnostics = await this._send("claude_chat/diagnostics");
+      // MCP-only setup (no API key): approve changes here, chat in claude.ai.
+      this.toggleAttribute("data-no-chat", this._diagnostics.chat_enabled === false);
       this._renderHintBanner();
+      this._renderList();
     } catch (err) {
       console.warn("Could not load diagnostics", err);
     }
@@ -631,42 +702,88 @@ class ClaudeChatPanel extends HTMLElement {
     try {
       const res = await this._send("claude_chat/list_sessions");
       this._sessions = res.sessions || [];
-      if (!this._activeSessionId && this._sessions.length > 0) {
-        await this._selectSession(this._sessions[0].id);
-      } else {
-        this._renderSidebar();
-      }
+      this._renderList();
     } catch (err) {
       this._showError("Could not load sessions: " + err.message);
     }
   }
 
+  // Called on the first message of /new: create the session, then swap the
+  // URL in place (no extra history entry — back still goes to the list).
   async _createSession() {
     const res = await this._send("claude_chat/create_session", { title: "New chat" });
-    await this._loadSessions();
-    await this._selectSession(res.id);
+    this._activeSessionId = res.id;
+    this._activeSession = { ...res, messages: res.messages || [], pending_changes: res.pending_changes || [] };
+    this._navigate(`/${res.id}`, true);
+    this._loadSessions();
   }
 
-  async _deleteSession(id, event) {
-    event.stopPropagation();
-    if (!confirm("Delete this chat?")) return;
+  async _deleteSession(id, title) {
+    if (!confirm(title ? `Delete “${title}”?` : "Delete this chat?")) return;
     await this._send("claude_chat/delete_session", { session_id: id });
-    if (this._activeSessionId === id) {
+    const wasOpen = this._activeSessionId === id;
+    if (wasOpen) {
+      if (this._isStreaming) this._finishStreaming();
       this._activeSessionId = null;
       this._activeSession = null;
     }
     await this._loadSessions();
+    if (wasOpen && this._view === "chat") this._goBack();
   }
 
   async _selectSession(id) {
+    // Leaving a chat that is still streaming: stop listening (the run goes
+    // on server-side; we re-attach when the chat is opened again).
+    if (this._isStreaming && this._streamSessionId !== id) this._finishStreaming();
+    this._editingLast = false;
     this._activeSessionId = id;
     const res = await this._send("claude_chat/get_session", { session_id: id });
     this._activeSession = res;
-    this._renderSidebar();
+    this._view = "chat";
+    this._applyView();
     this._renderHeader();
     this._renderChat();
+    this._renderAttachments();
     this._restoreDraft();
-    this._closeSidebar();
+    if (res.streaming && !this._isStreaming) this._resumeStream(id);
+  }
+
+  // Re-attach to a reply that is still being generated (after a reload,
+  // reconnect, or coming back to the chat): the server replays what was
+  // streamed so far, then continues live.
+  async _resumeStream(sessionId) {
+    this._isStreaming = true;
+    this._streamSessionId = sessionId;
+    this._currentStreamingText = "";
+    this._streamingToolCalls = {};
+    this._streamingMessageEl = null;
+    this._setComposerStreaming(true);
+    this._appendTypingIndicator();
+    let gotEvent = false;
+    try {
+      this._unsubStream = await this._hass.connection.subscribeMessage(
+        (event) => { gotEvent = true; this._onStreamEvent(event); },
+        { type: "claude_chat/subscribe_stream", session_id: sessionId },
+        { resubscribe: false }
+      );
+    } catch (err) {
+      this._finishStreaming();
+      return;
+    }
+    // The run may have finished between get_session and subscribing — then
+    // no event ever comes; fall back to the stored state.
+    setTimeout(async () => {
+      if (gotEvent || !this._isStreaming || this._streamSessionId !== sessionId) return;
+      const res = await this._send("claude_chat/get_session", { session_id: sessionId });
+      if (!res.streaming && this._streamSessionId === sessionId) {
+        this._finishStreaming();
+        if (this._activeSessionId === sessionId) {
+          this._activeSession = res;
+          this._renderChat();
+          this._renderHeader();
+        }
+      }
+    }, 1500);
   }
 
   async _approveChange(changeId) {
@@ -681,6 +798,22 @@ class ClaudeChatPanel extends HTMLElement {
     }
   }
 
+  async _revertChange(changeId) {
+    if (!confirm(
+      "Undo this change? This restores the state from right before it was " +
+      "applied — later manual edits to the same item are overwritten."
+    )) return;
+    try {
+      await this._send("claude_chat/revert_change", {
+        session_id: this._activeSessionId,
+        change_id: changeId,
+      });
+      await this._selectSession(this._activeSessionId);
+    } catch (err) {
+      alert("Failed to undo change: " + err.message);
+    }
+  }
+
   async _rejectChange(changeId) {
     await this._send("claude_chat/reject_change", {
       session_id: this._activeSessionId,
@@ -691,12 +824,25 @@ class ClaudeChatPanel extends HTMLElement {
 
   // --- streaming chat ------------------------------------------------------
 
-  async _sendMessage(textOverride) {
+  async _sendMessage(textOverride, { retry = false } = {}) {
     const textarea = this.shadowRoot.querySelector("textarea");
-    const text = (textOverride ?? textarea.value).trim();
+    const text = retry ? "" : (textOverride ?? textarea.value).trim();
     const hasAttachments = this._attachments.length > 0;
-    if ((!text && !hasAttachments) || this._isStreaming) return;
+    const replaceLast = retry || this._editingLast;
+    if ((!text && !hasAttachments && !retry) || this._isStreaming) return;
     if (!this._activeSessionId) await this._createSession();
+
+    // Retry / edit: drop the last user message and everything after it
+    // locally too, so the optimistic render matches what the server does.
+    let originalContent = [];
+    if (replaceLast) {
+      const msgs = this._activeSession.messages;
+      const idx = lastUserMessageIndex(msgs);
+      if (idx < 0) return;
+      originalContent = msgs[idx].content || [];
+      msgs.splice(idx);
+      this._editingLast = false;
+    }
 
     if (!textOverride) textarea.value = "";
     this._clearDraft();
@@ -717,7 +863,10 @@ class ClaudeChatPanel extends HTMLElement {
         media_type: a.media_type,
       })),
     ];
+    if (retry) optimisticContent.push(...originalContent);
+    else if (replaceLast) optimisticContent.unshift(...originalContent.filter((b) => b.type === "image_ref"));
     if (text) optimisticContent.push({ type: "text", text });
+    this._streamSessionId = this._activeSessionId;
     this._activeSession.messages.push({
       role: "user",
       content: optimisticContent,
@@ -741,6 +890,8 @@ class ClaudeChatPanel extends HTMLElement {
           text,
           model: this._selectedModel,
           images,
+          ...(this._activeEffort() ? { effort: this._activeEffort() } : {}),
+          ...(replaceLast ? { replace_last: true } : {}),
         },
         // CRITICAL: without this, home-assistant-js-websocket re-sends the
         // whole command on every reconnect (default resubscribe:true) — and
@@ -758,7 +909,7 @@ class ClaudeChatPanel extends HTMLElement {
   _stop() {
     if (!this._isStreaming) return;
     if (this._unsubStream) {
-      try { this._unsubStream(); } catch (_) {}
+      this._unsubscribeQuietly();
       this._unsubStream = null;
     }
     this._finishStreaming();
@@ -770,10 +921,12 @@ class ClaudeChatPanel extends HTMLElement {
         session_id: this._activeSessionId,
       }).then(result => {
         if (result.session) {
-          this._activeSession = result.session;
-          this._renderChat();
-          this._renderSidebar();
-          this._renderHeader();
+          if (result.session.id === this._activeSessionId) {
+            this._activeSession = result.session;
+            this._renderChat();
+            this._renderHeader();
+          }
+          this._loadSessions();
         }
       }).catch(() => {
         // Fallback: just re-fetch if abort command fails (older backend).
@@ -797,12 +950,25 @@ class ClaudeChatPanel extends HTMLElement {
         break;
       case "turn_complete":
         break;
+      case "fallback": {
+        // The selected model's safety filter declined; the API re-ran the
+        // request on another model (server-side fallback).
+        const name = this._models.find((m) => m.id === event.model)?.name || event.model;
+        const note = document.createElement("div");
+        note.className = "stream-notice";
+        note.textContent = `The selected model declined this request — ${name} answered instead.`;
+        this.shadowRoot.querySelector("#messages")?.appendChild(note);
+        break;
+      }
       case "done":
-        this._activeSession = event.session;
         this._finishStreaming();
-        this._renderChat();
-        this._renderSidebar();
-        this._renderHeader();
+        // The user may have opened another chat while this one streamed.
+        if (event.session.id === this._activeSessionId) {
+          this._activeSession = event.session;
+          this._renderChat();
+          this._renderHeader();
+        }
+        this._loadSessions();
         break;
       case "error":
         this._showError(event.error);
@@ -813,14 +979,24 @@ class ClaudeChatPanel extends HTMLElement {
 
   _finishStreaming() {
     this._isStreaming = false;
+    this._streamSessionId = null;
     this._streamingMessageEl = null;
     this._streamingToolCalls = {};
     this._removeTypingIndicator();
     this._setComposerStreaming(false);
     if (this._unsubStream) {
-      try { this._unsubStream(); } catch (_) {}
+      this._unsubscribeQuietly();
       this._unsubStream = null;
     }
+  }
+
+  _unsubscribeQuietly() {
+    // The backend ends the subscription itself once the stream is done, so
+    // unsubscribing afterwards rejects with "Subscription not found" — async,
+    // which a plain try/catch doesn't catch.
+    try {
+      Promise.resolve(this._unsubStream()).catch(() => {});
+    } catch (_) {}
   }
 
   _setComposerStreaming(streaming) {
@@ -931,28 +1107,28 @@ class ClaudeChatPanel extends HTMLElement {
   _render() {
     this.shadowRoot.innerHTML = `
       <style>${STYLES}</style>
-      <div class="sidebar-backdrop"></div>
-      <aside class="sidebar">
-        <header>
-          <h2>Sessions</h2>
-          <button class="primary" id="new-chat">+ New</button>
-        </header>
-        <div class="session-list" id="session-list"></div>
-      </aside>
-      <section class="main">
-        <div class="chat-header">
-          <button class="ha-menu-btn" aria-label="Open Home Assistant menu">
-            <svg viewBox="0 0 24 24"><path d="M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16"/></svg>
+      <section class="page list-page">
+        <div class="toolbar" id="list-toolbar"></div>
+        <div class="list-scroll" id="session-list"></div>
+        <button class="fab" id="new-chat">
+          <svg viewBox="0 0 24 24"><path d="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z"/></svg>New chat
+        </button>
+      </section>
+      <section class="page main">
+        <div class="toolbar">
+          <button class="icon-btn" id="back" aria-label="Back" title="Back">
+            <svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
           </button>
-          <button class="menu-toggle" aria-label="Toggle sessions">
-            <svg viewBox="0 0 24 24"><path d="M7,5H21V7H7V5M7,13V11H21V13H7M4,4.5A1.5,1.5 0 0,1 5.5,6A1.5,1.5 0 0,1 4,7.5A1.5,1.5 0 0,1 2.5,6A1.5,1.5 0 0,1 4,4.5M4,10.5A1.5,1.5 0 0,1 5.5,12A1.5,1.5 0 0,1 4,13.5A1.5,1.5 0 0,1 2.5,12A1.5,1.5 0 0,1 4,10.5M7,19V17H21V19H7M4,16.5A1.5,1.5 0 0,1 5.5,18A1.5,1.5 0 0,1 4,19.5A1.5,1.5 0 0,1 2.5,18A1.5,1.5 0 0,1 4,16.5Z"/></svg>
+          <div class="toolbar-title two-line" id="chat-title">New chat</div>
+          <button class="icon-btn" id="chat-menu-btn" aria-label="More" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24"><path d="M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z"/></svg>
           </button>
-          <h1 id="chat-title">Claude Chat</h1>
-          <select class="model-picker" id="model-picker"></select>
+          <div class="overflow-menu" id="chat-menu" role="menu" hidden></div>
         </div>
         <div id="hint-banner-slot"></div>
         <div class="messages" id="messages"></div>
         <div class="composer">
+          <div class="pending-tray" id="pending-tray"></div>
           <div class="attachments" id="attachments"></div>
           <div class="composer-row">
             <button class="attach-btn" id="attach" title="Attach image">📎</button>
@@ -967,9 +1143,19 @@ class ClaudeChatPanel extends HTMLElement {
         </div>
       </section>
     `;
-    this.shadowRoot.querySelector("#new-chat").addEventListener("click", () => {
-      this._createSession();
-      this._closeSidebar();
+    this.shadowRoot.querySelector("#new-chat").addEventListener("click", () =>
+      this._navigate("/new")
+    );
+    this.shadowRoot.querySelector("#back").addEventListener("click", () => this._goBack());
+    const menuBtn = this.shadowRoot.querySelector("#chat-menu-btn");
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._toggleChatMenu();
+    });
+    this.shadowRoot.addEventListener("click", (e) => {
+      for (const menu of this.shadowRoot.querySelectorAll(".overflow-menu")) {
+        if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
+      }
     });
     this.shadowRoot.querySelector(".composer .send").addEventListener("click", () =>
       this._sendMessage()
@@ -985,22 +1171,6 @@ class ClaudeChatPanel extends HTMLElement {
       }
     });
     ta.addEventListener("input", () => this._saveDraft(ta.value));
-    this.shadowRoot.querySelector("#model-picker").addEventListener("change", (e) => {
-      this._selectedModel = e.target.value;
-      localStorage.setItem("claude_chat:model", this._selectedModel);
-    });
-    this.shadowRoot.querySelector(".menu-toggle").addEventListener("click", () =>
-      this._toggleSidebar()
-    );
-    // Opens HA's own navigation drawer — the same event ha-menu-button
-    // fires. Without this, mobile users are stranded in the panel (the HA
-    // sidebar is hidden and only reachable via the browser back button).
-    this.shadowRoot.querySelector(".ha-menu-btn").addEventListener("click", () => {
-      this.dispatchEvent(
-        new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true })
-      );
-    });
-
     // Stick-to-bottom: scrolling programmatically or staying near the end
     // keeps the flag set; scrolling up to read clears it. The ResizeObserver
     // fires when the container gets its real size — crucially also when the
@@ -1017,9 +1187,8 @@ class ClaudeChatPanel extends HTMLElement {
       if (this._stickToBottom) messages.scrollTop = messages.scrollHeight;
     });
     this._resizeObserver.observe(messages);
-    this.shadowRoot.querySelector(".sidebar-backdrop").addEventListener("click", () =>
-      this._closeSidebar()
-    );
+    this._renderListToolbar();
+    this._applyView();
 
     // Image attachments: paperclip, file picker, drag/drop, paste.
     const composer = this.shadowRoot.querySelector(".composer");
@@ -1094,6 +1263,19 @@ class ClaudeChatPanel extends HTMLElement {
     const wrap = this.shadowRoot.querySelector("#attachments");
     if (!wrap) return;
     wrap.innerHTML = "";
+    if (this._editingLast) {
+      const bar = document.createElement("div");
+      bar.className = "editing-bar";
+      bar.innerHTML = `✎ Editing your last message — sending replaces it and Claude answers again.
+        <button class="link">Cancel</button>`;
+      bar.querySelector("button").addEventListener("click", () => {
+        this._editingLast = false;
+        const ta = this.shadowRoot.querySelector("textarea");
+        ta.value = "";
+        this._renderAttachments();
+      });
+      wrap.appendChild(bar);
+    }
     this._attachments.forEach((att, idx) => {
       const el = document.createElement("div");
       el.className = "attachment";
@@ -1113,12 +1295,204 @@ class ClaudeChatPanel extends HTMLElement {
     this._renderAttachments();
   }
 
-  _toggleSidebar() {
-    if (this.hasAttribute("data-sidebar-open")) this.removeAttribute("data-sidebar-open");
-    else this.setAttribute("data-sidebar-open", "");
+  // --- navigation: list page ⇄ chat page, one URL each ----------------------
+  // /claude-chat → list, /claude-chat/<id> → chat, /claude-chat/new → empty
+  // chat whose session is created on the first message. HA feeds the URL
+  // back through the `route` setter, so browser back/forward just work.
+
+  get _prefix() {
+    return this._route?.prefix || "/claude-chat";
   }
-  _closeSidebar() {
-    this.removeAttribute("data-sidebar-open");
+
+  _navigate(path, replace = false) {
+    const url = this._prefix + path;
+    if (replace) history.replaceState(history.state, "", url);
+    else {
+      history.pushState({ claudeChatFromList: !this._routeSessionId() }, "", url);
+    }
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace } }));
+  }
+
+  _goBack() {
+    // Came from our own list → real history back (keeps the stack clean);
+    // deep link / reload → replace with the list.
+    if (history.state?.claudeChatFromList) history.back();
+    else this._navigate("", true);
+  }
+
+  _routeSessionId() {
+    const path = (this._route?.path || "").replace(/^\/+|\/+$/g, "");
+    return path || null;
+  }
+
+  async _applyRoute() {
+    if (!this._hass || !this.shadowRoot.firstChild) return;
+    const id = this._routeSessionId();
+    if (!id) {
+      this._view = "list";
+      this._applyView();
+      this._renderList();
+      return;
+    }
+    this._view = "chat";
+    this._applyView();
+    if (id === "new") {
+      if (this._isStreaming) this._finishStreaming();
+      this._editingLast = false;
+      if (this._activeSessionId !== null || this._activeSession) {
+        this._activeSessionId = null;
+        this._activeSession = null;
+        this._renderHeader();
+        this._renderChat();
+        this._restoreDraft();
+      }
+      this.shadowRoot.querySelector("textarea")?.focus();
+      return;
+    }
+    // Same chat (e.g. coming back while it streams): keep live DOM.
+    if (id === this._activeSessionId && this._activeSession) return;
+    try {
+      await this._selectSession(id);
+    } catch (err) {
+      this._navigate("", true);
+    }
+  }
+
+  _applyView() {
+    this.setAttribute("data-view", this._view || "list");
+  }
+
+  _renderListToolbar() {
+    const bar = this.shadowRoot.querySelector("#list-toolbar");
+    if (!bar) return;
+    if (this._searching) {
+      bar.innerHTML = `
+        <button class="icon-btn" id="search-close" aria-label="Close search">
+          <svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
+        </button>
+        <input class="toolbar-search" id="search" placeholder="Search chats" aria-label="Search chats">`;
+      const input = bar.querySelector("#search");
+      input.value = this._searchQuery || "";
+      input.addEventListener("input", () => {
+        this._searchQuery = input.value;
+        this._renderList();
+      });
+      bar.querySelector("#search-close").addEventListener("click", () => {
+        this._searching = false;
+        this._searchQuery = "";
+        this._renderListToolbar();
+        this._renderList();
+      });
+      input.focus();
+      return;
+    }
+    bar.innerHTML = `
+      <button class="icon-btn" id="ha-menu" aria-label="Toggle sidebar" title="Toggle sidebar">
+        <svg viewBox="0 0 24 24"><path d="M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16"/></svg>
+      </button>
+      <div class="toolbar-title">Claude Chat</div>
+      <button class="icon-btn" id="list-menu-btn" aria-label="More" aria-haspopup="menu">
+        <svg viewBox="0 0 24 24"><path d="M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z"/></svg>
+      </button>
+      <div class="overflow-menu" id="list-menu" role="menu" hidden></div>
+      <button class="icon-btn" id="search-open" aria-label="Search chats" title="Search">
+        <svg viewBox="0 0 24 24"><path d="M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z"/></svg>
+      </button>`;
+    // Same event ha-menu-button fires: toggles HA's own navigation drawer.
+    bar.querySelector("#ha-menu").addEventListener("click", () =>
+      this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }))
+    );
+    bar.querySelector("#search-open").addEventListener("click", () => {
+      this._searching = true;
+      this._renderListToolbar();
+    });
+    // Order in the toolbar: search left of ⋮ (like HA's settings page).
+    bar.appendChild(bar.querySelector("#list-menu-btn"));
+    bar.appendChild(bar.querySelector("#list-menu"));
+    bar.querySelector("#list-menu-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const menu = bar.querySelector("#list-menu");
+      if (!menu.hidden) { menu.hidden = true; return; }
+      const empty = this._sessions.filter((s) => s.message_count === 0 && !s.has_pending);
+      menu.innerHTML = `<button data-act="delete-empty" role="menuitem" ${empty.length ? "" : "disabled"}>
+        Delete empty chats (${empty.length})</button>`;
+      menu.querySelector('[data-act="delete-empty"]').addEventListener("click", async () => {
+        menu.hidden = true;
+        if (!empty.length || !confirm(`Delete ${empty.length} empty chat${empty.length === 1 ? "" : "s"}?`)) return;
+        for (const s of empty) {
+          await this._send("claude_chat/delete_session", { session_id: s.id });
+        }
+        await this._loadSessions();
+      });
+      menu.hidden = false;
+    });
+  }
+
+  _toggleChatMenu() {
+    const menu = this.shadowRoot.querySelector("#chat-menu");
+    if (!menu.hidden) {
+      menu.hidden = true;
+      return;
+    }
+    const models = this._models.map((m) => `
+      <button data-model="${escapeHtml(m.id)}" role="menuitemradio" aria-checked="${m.id === this._selectedModel}">
+        <span class="check">${m.id === this._selectedModel ? "✓" : ""}</span>${escapeHtml(m.name)}
+      </button>`).join("");
+    const hasSession = !!this._activeSessionId;
+    const efforts = this._models.find((m) => m.id === this._selectedModel)?.efforts || [];
+    const active = this._activeEffort();
+    const effortItems = efforts.length ? `
+      <div class="menu-label">Effort</div>
+      ${["", ...efforts].map((e) => `
+        <button data-effort="${e}" role="menuitemradio" aria-checked="${e === active}">
+          <span class="check">${e === active ? "✓" : ""}</span>${e ? escapeHtml(EFFORT_LABELS[e] || e) : "Model default"}
+        </button>`).join("")}` : "";
+    menu.innerHTML = `
+      ${effortItems}
+      ${effortItems ? '<div class="sep"></div>' : ""}
+      <div class="menu-label">Model</div>
+      ${models}
+      ${hasSession ? `<div class="sep"></div>
+        <button data-act="rename" role="menuitem">Rename</button>
+        <button data-act="delete" class="danger" role="menuitem">Delete chat</button>` : ""}`;
+    menu.querySelectorAll("[data-model]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._selectedModel = b.dataset.model;
+        try { localStorage.setItem(MODEL_STORAGE_KEY, this._selectedModel); } catch (_) {}
+        menu.hidden = true;
+        this._renderHeader();
+      })
+    );
+    menu.querySelectorAll("[data-effort]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._effort = b.dataset.effort;
+        try { localStorage.setItem(EFFORT_STORAGE_KEY, this._effort); } catch (_) {}
+        menu.hidden = true;
+        this._renderHeader();
+      })
+    );
+    menu.querySelector('[data-act="rename"]')?.addEventListener("click", () => {
+      menu.hidden = true;
+      this._renameSession();
+    });
+    menu.querySelector('[data-act="delete"]')?.addEventListener("click", () => {
+      menu.hidden = true;
+      this._deleteSession(this._activeSessionId);
+    });
+    menu.hidden = false;
+  }
+
+  async _renameSession() {
+    const current = this._activeSession?.title || "";
+    const title = prompt("Rename chat", current);
+    if (!title || title.trim() === current) return;
+    await this._send("claude_chat/rename_session", {
+      session_id: this._activeSessionId,
+      title: title.trim(),
+    });
+    this._activeSession.title = title.trim();
+    this._renderHeader();
+    this._loadSessions();
   }
 
   _draftKey(sessionId) {
@@ -1149,6 +1523,15 @@ class ClaudeChatPanel extends HTMLElement {
     const slot = this.shadowRoot.querySelector("#hint-banner-slot");
     if (!slot) return;
     slot.innerHTML = "";
+    if (this._diagnostics?.chat_enabled === false) {
+      const banner = document.createElement("div");
+      banner.className = "hint-banner";
+      banner.textContent =
+        "Chatting here needs an Anthropic API key (Settings → Devices & services → " +
+        "Claude Chat → Configure). Changes Claude proposes from claude.ai via MCP " +
+        "show up here for approval.";
+      slot.appendChild(banner);
+    }
     const hint = this._diagnostics?.automation_create_hint;
     if (!hint) return;
     const banner = document.createElement("div");
@@ -1163,58 +1546,85 @@ class ClaudeChatPanel extends HTMLElement {
   }
 
   _renderHeader() {
-    const picker = this.shadowRoot.querySelector("#model-picker");
-    if (!picker) return;
-    picker.innerHTML = "";
-    for (const m of this._models) {
-      const opt = document.createElement("option");
-      opt.value = m.id;
-      opt.textContent = m.name;
-      if (m.id === this._selectedModel) opt.selected = true;
-      picker.appendChild(opt);
-    }
     const title = this.shadowRoot.querySelector("#chat-title");
-    if (title) title.textContent = this._activeSession?.title || "Claude Chat";
+    if (!title) return;
+    const model = this._models.find((m) => m.id === this._selectedModel);
+    const effort = this._activeEffort();
+    const sub = [
+      model?.name,
+      effort ? `effort ${EFFORT_LABELS[effort] || effort}` : null,
+      formatCost(this._activeSession?.cost_usd),
+    ].filter(Boolean).join(" · ");
+    title.innerHTML = `${escapeHtml(this._activeSession?.title || "New chat")}${
+      sub ? `<small>${escapeHtml(sub)}</small>` : ""}`;
   }
 
-  _renderSidebar() {
+  // The chosen effort, if the selected model supports it ("" = model default).
+  _activeEffort() {
+    const model = this._models.find((m) => m.id === this._selectedModel);
+    return this._effort && (model?.efforts || []).includes(this._effort) ? this._effort : "";
+  }
+
+  _renderList() {
     const list = this.shadowRoot.querySelector("#session-list");
     if (!list) return;
     list.innerHTML = "";
-    if (this._sessions.length === 0) {
+    const q = (this._searchQuery || "").trim().toLowerCase();
+    const sessions = this._sessions.filter((s) => !q || s.title.toLowerCase().includes(q));
+    if (this._diagnostics?.chat_enabled === false) {
+      list.insertAdjacentHTML("beforeend", `<div class="list-notice">
+        MCP mode: chat with Claude in claude.ai or Claude Desktop. Changes it proposes
+        appear here in “claude.ai · date” chats for approval. Add an API key in the
+        integration options to also chat here.</div>`);
+    }
+    if (sessions.length === 0) {
       const empty = document.createElement("div");
-      empty.style.cssText = "padding: 16px; color: var(--secondary-text-color); font-size: 13px; text-align: center;";
-      empty.textContent = "No sessions yet. Click + New.";
+      empty.className = "list-empty";
+      empty.textContent = q ? "No chat matches." : "No chats yet — start one with New chat.";
       list.appendChild(empty);
       return;
     }
-    for (const s of this._sessions) {
-      const el = document.createElement("div");
-      el.className = "session" + (s.id === this._activeSessionId ? " active" : "");
-      el.innerHTML = `
-        <div style="flex:1; min-width:0;">
+    let lastGroup = null;
+    for (const s of sessions) {
+      const group = groupForDate(s.updated_at);
+      if (group !== lastGroup) {
+        if (lastGroup) list.insertAdjacentHTML("beforeend", '<div class="list-divider"></div>');
+        list.insertAdjacentHTML("beforeend", `<div class="list-group">${group}</div>`);
+        lastGroup = group;
+      }
+      const row = document.createElement("button");
+      row.className = "session-row";
+      row.innerHTML = `
+        <span class="session-avatar"><svg viewBox="0 0 24 24"><path d="M4,4H20A2,2 0 0,1 22,6V16A2,2 0 0,1 20,18H8L4,22V6A2,2 0 0,1 4,4Z"/></svg></span>
+        <span class="session-text">
           <div class="session-title">${escapeHtml(s.title)}</div>
-          <div class="session-meta">${s.message_count} msg · ${formatDate(s.updated_at)}</div>
-        </div>
-        ${s.has_pending ? '<div class="session-pending-dot" title="Pending changes"></div>' : ""}
-        <button class="session-delete" title="Delete">×</button>
-      `;
-      el.addEventListener("click", () => this._selectSession(s.id));
-      el.querySelector(".session-delete").addEventListener("click", (e) =>
-        this._deleteSession(s.id, e)
-      );
-      list.appendChild(el);
+          <div class="session-meta">${escapeHtml([formatDate(s.updated_at), `${s.message_count} msg`, formatCost(s.cost_usd)].filter(Boolean).join(" · "))}</div>
+        </span>
+        ${s.has_pending ? `<span class="session-badge">${s.pending_count || ""} pending</span>` : ""}
+        <span class="icon-btn session-delete" role="button" tabindex="0" aria-label="Delete chat" title="Delete chat">
+          <svg viewBox="0 0 24 24"><path d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/></svg>
+        </span>
+        <span class="session-chevron">›</span>`;
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".session-delete")) {
+          e.stopPropagation();
+          this._deleteSession(s.id, s.title);
+          return;
+        }
+        this._navigate(`/${s.id}`);
+      });
+      list.appendChild(row);
     }
   }
 
   _renderChat() {
     const messages = this.shadowRoot.querySelector("#messages");
-    const title = this.shadowRoot.querySelector("#chat-title");
     if (!messages) return;
     messages.innerHTML = "";
+    this._renderPendingTray();
 
     if (!this._activeSession) {
-      title.textContent = "Claude Chat";
+      this._renderHeader();
       const examples = [
         "What temperature sensors do I have?",
         "Add a card to the test dashboard showing my living room temperature",
@@ -1239,7 +1649,7 @@ class ClaudeChatPanel extends HTMLElement {
       return;
     }
 
-    title.textContent = this._activeSession.title;
+    this._renderHeader();
 
     // Build a quick lookup: pending_change_id → PendingChange.
     // Also track the latest pending change per target so older proposals
@@ -1264,6 +1674,7 @@ class ClaudeChatPanel extends HTMLElement {
     for (const change of Object.values(pendingById)) {
       if (!change._rendered) this._renderPendingChange(messages, change);
     }
+    this._renderPendingTray();
 
     this._scrollToBottom();
 
@@ -1311,6 +1722,27 @@ class ClaudeChatPanel extends HTMLElement {
         bubble.appendChild(p);
       }
       row.appendChild(bubble);
+      const msgs = this._activeSession.messages;
+      if (!this._isStreaming && msgs.indexOf(msg) === lastUserMessageIndex(msgs)) {
+        const actions = document.createElement("div");
+        actions.className = "user-actions";
+        actions.innerHTML = `
+          <button class="link retry" title="Send again — Claude answers anew">↻ Retry</button>
+          <button class="link edit" title="Change this message and resend">✎ Edit</button>`;
+        actions.querySelector(".retry").addEventListener("click", () => {
+          if (confirm("Send this message again? Claude's last answer is replaced.")) {
+            this._sendMessage(undefined, { retry: true });
+          }
+        });
+        actions.querySelector(".edit").addEventListener("click", () => {
+          const ta = this.shadowRoot.querySelector("textarea");
+          ta.value = text;
+          this._editingLast = true;
+          this._renderAttachments();
+          ta.focus();
+        });
+        row.appendChild(actions);
+      }
       container.appendChild(row);
       return;
     }
@@ -1365,14 +1797,130 @@ class ClaudeChatPanel extends HTMLElement {
     }
   }
 
+  // --- pending-approvals tray (pinned above the composer) -----------------
+
+  _openPendingChanges() {
+    const all = this._activeSession?.pending_changes || [];
+    const latest = {};
+    for (const c of all) latest[targetKeyFor(c)] = c.id;
+    return all.filter(
+      (c) => (c.status || "pending") === "pending" && latest[targetKeyFor(c)] === c.id
+    );
+  }
+
+  _renderPendingTray() {
+    const tray = this.shadowRoot.querySelector("#pending-tray");
+    if (!tray) return;
+    const open = this._openPendingChanges();
+    if (!open.some((c) => c.id === this._traySelected)) this._traySelected = null;
+    tray.innerHTML = "";
+    if (open.length === 0) return;
+
+    const head = document.createElement("div");
+    head.className = "tray-head";
+    head.innerHTML = `
+      <span class="tray-count">● ${open.length} ${open.length === 1 ? "change" : "changes"} waiting</span>
+      <button class="link apply-all">Apply all</button>
+      <button class="link tray-toggle" aria-expanded="${!this._trayCollapsed}">${this._trayCollapsed ? "▸" : "▾"}</button>`;
+    head.querySelector(".apply-all").addEventListener("click", () => this._approveAll(open));
+    head.querySelector(".tray-toggle").addEventListener("click", () => {
+      this._trayCollapsed = !this._trayCollapsed;
+      this._traySelected = null;
+      this._renderPendingTray();
+    });
+
+    const sel = open.find((c) => c.id === this._traySelected);
+    if (sel) {
+      const sheet = document.createElement("div");
+      sheet.className = "tray-sheet";
+      const close = document.createElement("button");
+      close.className = "tray-close";
+      close.setAttribute("aria-label", "Close preview");
+      close.textContent = "✕";
+      close.addEventListener("click", () => { this._traySelected = null; this._renderPendingTray(); });
+      sheet.appendChild(close);
+      this._renderPendingChange(sheet, { ...sel, _superseded: false });
+      const jump = document.createElement("button");
+      jump.className = "link tray-jump";
+      jump.textContent = "Show in chat ↑";
+      jump.addEventListener("click", () => this._jumpToChange(sel.id));
+      sheet.querySelector(".actions")?.appendChild(jump);
+      tray.appendChild(sheet);
+    }
+    tray.appendChild(head);
+    if (this._trayCollapsed) return;
+
+    const row = document.createElement("div");
+    row.className = "tray-row";
+    for (const c of open) {
+      const card = document.createElement("div");
+      card.className = "tray-card" + (c.id === this._traySelected ? " selected" : "");
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      const lines = previewLines(c);
+      card.innerHTML = `
+        <div class="tray-thumb">${lines.map((l) => `<div class="${l.cls}">${escapeHtml(l.text)}</div>`).join("")}</div>
+        <div class="tray-meta">
+          <div class="tray-kind">${escapeHtml(labelForKind(c.kind).replace(/^Pending(: | )/, ""))}</div>
+          <div class="tray-title">${escapeHtml(changeTitle(c))}</div>
+        </div>
+        <div class="tray-quick">
+          <button class="ok" title="Apply" aria-label="Apply">✓</button>
+          <button class="no" title="Reject" aria-label="Reject">✕</button>
+        </div>`;
+      const toggle = () => {
+        this._traySelected = this._traySelected === c.id ? null : c.id;
+        this._renderPendingTray();
+      };
+      card.addEventListener("click", toggle);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+      });
+      card.querySelector(".ok").addEventListener("click", (e) => { e.stopPropagation(); this._approveChange(c.id); });
+      card.querySelector(".no").addEventListener("click", (e) => { e.stopPropagation(); this._rejectChange(c.id); });
+      row.appendChild(card);
+    }
+    tray.appendChild(row);
+  }
+
+  _jumpToChange(changeId) {
+    this._traySelected = null;
+    this._renderPendingTray();
+    const card = this.shadowRoot.querySelector(`#messages .pending-card[data-change-id="${changeId}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: "center", behavior: "smooth" });
+    card.classList.remove("flash");
+    void card.offsetWidth;
+    card.classList.add("flash");
+  }
+
+  async _approveAll(changes) {
+    if (!confirm(`Apply all ${changes.length} pending changes?`)) return;
+    const failed = [];
+    for (const c of changes) {
+      try {
+        await this._send("claude_chat/approve_change", {
+          session_id: this._activeSessionId,
+          change_id: c.id,
+        });
+      } catch (err) {
+        failed.push(`${changeTitle(c)}: ${err.message}`);
+      }
+    }
+    await this._selectSession(this._activeSessionId);
+    if (failed.length) alert("Some changes failed:\n" + failed.join("\n"));
+  }
+
   _renderPendingChange(container, change) {
     const el = document.createElement("div");
     const status = change.status || "pending";
     const stateClass =
       status === "accepted" ? " accepted"
       : status === "rejected" ? " rejected"
+      : status === "reverted" ? " reverted"
       : (change._superseded ? " superseded" : "");
     el.className = "pending-card" + stateClass;
+    el.dataset.changeId = change.id;
     let body;
     const p = change.payload || {};
     if (change.kind === "service_call") {
@@ -1381,13 +1929,17 @@ class ClaudeChatPanel extends HTMLElement {
       const data = p.service_data && Object.keys(p.service_data).length
         ? `\nData: ${JSON.stringify(p.service_data, null, 2)}` : "";
       body = `<div class="service-payload">${escapeHtml(`${p.domain}.${p.service}${target}${data}`)}</div>`;
-    } else if (/^(automation|script|helper)_create$/.test(change.kind)) {
+    } else if (change.kind === "config_entry_action") {
+      body = `<div class="service-payload">${escapeHtml(`${p.action} → ${p.title} (${p.domain})`)}</div>`;
+    } else if (change.kind === "repair_ignore") {
+      body = `<div class="service-payload">${escapeHtml(`${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`)}</div>`;
+    } else if (/^(automation|script|scene|helper|area|floor|label)_create$/.test(change.kind)) {
       body = `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
-    } else if (/^(automation|script|helper)_update$/.test(change.kind)) {
+    } else if (/^(automation|script|scene|helper)_update$/.test(change.kind)) {
       body = change.diff
         ? `<div class="diff">${formatDiff(change.diff)}</div>`
         : `<div class="service-payload">${escapeHtml(p.yaml || "")}</div>`;
-    } else if (/^(automation|script|helper)_delete$/.test(change.kind)) {
+    } else if (/^(automation|script|scene|helper|area|floor|label)_delete$/.test(change.kind) || change.kind === "entity_remove") {
       body = `<div class="service-payload">Will remove:\n\n${escapeHtml(p.yaml || "")}</div>`;
     } else if (change.kind === "file_write") {
       const preview = (p.content || "").length > 4000
@@ -1406,13 +1958,20 @@ class ClaudeChatPanel extends HTMLElement {
     const statusLabel =
       status === "accepted" ? '<div class="superseded-label">✓ Applied</div>'
       : status === "rejected" ? '<div class="superseded-label">✗ Rejected</div>'
+      : status === "reverted" ? '<div class="superseded-label">↩ Undone</div>'
       : change._superseded
         ? '<div class="superseded-label">Superseded by a newer proposal below — act on that one instead.</div>'
         : "";
+    // "Pending: create scene" → "Create scene" once the card is resolved.
+    const doneLabel = labelForKind(change.kind)
+      .replace(/^Pending(: | )/, "")
+      .replace(/^./, (c) => c.toUpperCase());
     const heading =
-      status === "accepted" ? `✓ ${labelForKind(change.kind)} — applied`
-      : status === "rejected" ? `✗ ${labelForKind(change.kind)} — rejected`
+      status === "accepted" ? `✓ ${doneLabel} — applied`
+      : status === "rejected" ? `✗ ${doneLabel} — rejected`
+      : status === "reverted" ? `↩ ${doneLabel} — undone`
       : `⚠ ${labelForKind(change.kind)}`;
+    const canUndo = status === "accepted" && !!change.undo;
     el.innerHTML = `
       <h3>${heading}</h3>
       <p>${escapeHtml(change.summary)}</p>
@@ -1422,7 +1981,13 @@ class ClaudeChatPanel extends HTMLElement {
         <button class="primary approve">Apply</button>
         <button class="reject">Reject</button>
       </div>
+      ${canUndo ? '<div class="undo-actions"><button class="undo">↩ Undo</button></div>' : ""}
     `;
+    if (canUndo) {
+      el.querySelector(".undo").addEventListener("click", () =>
+        this._revertChange(change.id)
+      );
+    }
     if (status === "pending" && !change._superseded) {
       el.querySelector(".approve").addEventListener("click", () =>
         this._approveChange(change.id)
@@ -1449,6 +2014,14 @@ function targetKeyFor(change) {
     case "script_update":
     case "script_delete":
       return `script:${p.script_id || ""}`;
+    case "scene_create":
+      return `scene_create:${p.config?.name || change.id}`;
+    case "scene_update":
+    case "scene_delete":
+      return `scene:${p.scene_id || ""}`;
+    case "entity_update":
+    case "entity_remove":
+      return `entity:${p.entity_id || ""}`;
     case "helper_create":
       return `helper_create:${p.domain}:${p.config?.name || change.id}`;
     case "helper_update":
@@ -1460,7 +2033,21 @@ function targetKeyFor(change) {
       return `resource:${p.url || ""}`;
     case "service_call":
       return `service:${p.domain}.${p.service}:${JSON.stringify(p.target || {})}`;
-    default:
+    case "device_update":
+      return `device:${p.device_id || ""}`;
+    case "config_entry_action":
+      return `config_entry:${p.entry_id || ""}`;
+    case "repair_ignore":
+      return `repair:${p.domain || ""}:${p.issue_id || ""}`;
+    default: {
+      // area_* / floor_* / label_* — mirrors registry_target_key in Python.
+      const m = /^(area|floor|label)_(create|update|delete)$/.exec(change.kind);
+      if (m) {
+        return m[2] === "create"
+          ? `${m[1]}_create:${p.fields?.name || change.id}`
+          : `${m[1]}:${p.item_id || ""}`;
+      }
+    }
       return change.id;
   }
 }
@@ -1485,6 +2072,31 @@ function formatDate(epochSec) {
   return d.toLocaleDateString();
 }
 
+function lastUserMessageIndex(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "user" && !(m.content || []).some((b) => b.type === "tool_result")) return i;
+  }
+  return -1;
+}
+
+function formatCost(usd) {
+  if (usd == null) return "";
+  if (usd < 0.01) return "< $0.01";
+  return `≈ $${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`;
+}
+
+function groupForDate(epochSec) {
+  if (!epochSec) return "Older";
+  const d = new Date(epochSec * 1000);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return "Today";
+  const days = (now - d) / 86400000;
+  if (days < 7) return "This week";
+  if (days < 31) return "This month";
+  return "Older";
+}
+
 function formatDiff(diff) {
   return diff
     .split("\n")
@@ -1499,6 +2111,42 @@ function formatDiff(diff) {
     .join("\n");
 }
 
+// Short name of what a change targets, for the tray cards.
+function changeTitle(change) {
+  const p = change.payload || {};
+  return (
+    p.device_name || p.item_name || p.fields?.name || p.title
+    || p.config?.alias || p.config?.name
+    || p.entity_id || p.automation_id || p.script_id || p.scene_id
+    || p.url_path || p.path || p.url
+    || (p.service ? `${p.domain}.${p.service}` : "")
+    || change.summary || change.kind
+  );
+}
+
+// First few meaningful lines of a change, coloured like a diff.
+function previewLines(change) {
+  const p = change.payload || {};
+  let text = change.diff || p.yaml || "";
+  if (!text && change.kind === "service_call") {
+    text = `${p.domain}.${p.service}\n${JSON.stringify(p.target || {})}`;
+  } else if (!text && change.kind === "config_entry_action") {
+    text = `${p.action}: ${p.title}`;
+  } else if (!text && change.kind === "repair_ignore") {
+    text = `${p.ignore ? "ignore" : "un-ignore"}: ${p.issue_id}`;
+  } else if (!text && p.content) {
+    text = p.content;
+  }
+  return text
+    .split("\n")
+    .filter((l) => l.trim() && !l.startsWith("---") && !l.startsWith("+++"))
+    .slice(0, 6)
+    .map((l) => ({
+      text: l,
+      cls: l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "",
+    }));
+}
+
 function labelForKind(kind) {
   if (kind === "dashboard_update") return "Pending dashboard change";
   if (kind === "service_call") return "Pending service call";
@@ -1508,11 +2156,21 @@ function labelForKind(kind) {
   if (kind === "script_create") return "Pending: create script";
   if (kind === "script_update") return "Pending: update script";
   if (kind === "script_delete") return "Pending: delete script";
+  if (kind === "scene_create") return "Pending: create scene";
+  if (kind === "scene_update") return "Pending: update scene";
+  if (kind === "scene_delete") return "Pending: delete scene";
+  if (kind === "entity_update") return "Pending: update entity settings";
+  if (kind === "entity_remove") return "Pending: remove stale entity";
   if (kind === "helper_create") return "Pending: create helper";
   if (kind === "helper_update") return "Pending: update helper";
   if (kind === "helper_delete") return "Pending: delete helper";
   if (kind === "file_write") return "Pending: write file (www)";
   if (kind === "resource_add") return "Pending: add Lovelace resource";
+  if (kind === "device_update") return "Pending: update device";
+  if (kind === "config_entry_action") return "Pending: integration action";
+  if (kind === "repair_ignore") return "Pending: ignore repair";
+  const m = /^(area|floor|label)_(create|update|delete)$/.exec(kind);
+  if (m) return `Pending: ${m[2]} ${m[1]}`;
   return "Pending change: " + kind;
 }
 

@@ -82,6 +82,7 @@ async def test_apply_create_writes_file_and_calls_reload(setup, hass):
         {"config": config, "summary": "x"},
         sid,
     )
+    assert "pending_change_id" in result, result
     change = store.get_or_raise(sid).pending_changes[0]
 
     apply_result = await tools.apply_pending_change(change)
@@ -110,6 +111,7 @@ async def test_apply_create_warns_when_include_missing(setup, hass):
         {"config": {"alias": "X", "trigger": [], "action": []}, "summary": "x"},
         sid,
     )
+    assert "pending_change_id" in result, result
     change = store.get_or_raise(sid).pending_changes[0]
     apply_result = await tools.apply_pending_change(change)
     assert "error" in apply_result
@@ -157,6 +159,7 @@ async def test_update_replaces_in_place(setup, hass):
         sid,
     )
     assert "pending_change_id" in result
+    assert "pending_change_id" in result, result
     change = store.get_or_raise(sid).pending_changes[0]
     apply_result = await tools.apply_pending_change(change)
     assert apply_result.get("ok"), apply_result
@@ -190,6 +193,7 @@ async def test_delete_removes_entry(setup, hass):
         {"automation_id": "b", "summary": "remove unused"},
         sid,
     )
+    assert "pending_change_id" in result, result
     change = store.get_or_raise(sid).pending_changes[0]
     apply_result = await tools.apply_pending_change(change)
     assert apply_result.get("ok"), apply_result

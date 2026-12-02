@@ -8,9 +8,10 @@ from custom_components.claude_chat.tools import ToolRegistry
 from .fake_anthropic import (
     FakeAsyncAnthropic,
     text_event,
+    thinking_tool_use_event,
     tool_use_event,
-    truncated_text_event,
     truncated_mid_tool_use_event,
+    truncated_text_event,
 )
 
 
@@ -205,7 +206,18 @@ async def test_list_models_uses_models_api_and_caches(hass):
             calls.append(limit)
             return SimpleNamespace(
                 data=[
-                    SimpleNamespace(id="claude-shiny-6", display_name="Shiny 6"),
+                    SimpleNamespace(
+                        id="claude-shiny-6",
+                        display_name="Shiny 6",
+                        capabilities=SimpleNamespace(effort=SimpleNamespace(
+                            supported=True,
+                            low=SimpleNamespace(supported=True),
+                            medium=SimpleNamespace(supported=True),
+                            high=SimpleNamespace(supported=True),
+                            xhigh=None,
+                            max=SimpleNamespace(supported=False),
+                        )),
+                    ),
                     SimpleNamespace(id="claude-opus-5", display_name="Claude Opus 5"),
                     SimpleNamespace(id="not-a-claude", display_name="Other"),
                 ]
@@ -215,9 +227,103 @@ async def test_list_models_uses_models_api_and_caches(hass):
     client._client = SimpleNamespace(models=FakeModels())
     models = await client.list_models()
     assert models == [
-        {"id": "claude-shiny-6", "name": "Shiny 6"},
-        {"id": "claude-opus-5", "name": "Claude Opus 5"},
+        {"id": "claude-shiny-6", "name": "Shiny 6", "efforts": ["low", "medium", "high"]},
+        {"id": "claude-opus-5", "name": "Claude Opus 5", "efforts": []},
     ]
     # Second call is served from the cache.
     await client.list_models()
     assert len(calls) == 1
+
+
+def _client(fake, tools):
+    client = ClaudeClient.__new__(ClaudeClient)
+    client._client = fake
+    client._default_model = "test"
+    client._tools = tools
+    return client
+
+
+async def _noop(_e):
+    return None
+
+
+async def test_thinking_blocks_are_passed_back_intact(hass):
+    """Regression: current models think by default. The thinking block (with
+    its signature) must be sent back unchanged on the next tool-loop turn —
+    a bare {"type": "thinking"} makes the API 400."""
+    fake = FakeAsyncAnthropic().script(
+        thinking_tool_use_event(
+            tool_id="toolu_1", name="list_areas", input_obj={}, signature="sig-xyz"
+        ),
+        text_event("No areas."),
+    )
+    store = SessionStore(hass)
+    await store.async_load()
+    session = await store.create()
+    client = _client(fake, ToolRegistry(hass, store))
+
+    history = [Message(role="user", content=[{"type": "text", "text": "areas?"}])]
+    new_messages = await client.stream_chat(history, session.id, _noop)
+
+    thinking = {"type": "thinking", "thinking": "", "signature": "sig-xyz"}
+    assert new_messages[0].content[0] == thinking
+    # Second API call replays the assistant turn with the intact block.
+    replayed = fake.calls[1]["messages"][1]
+    assert replayed["role"] == "assistant"
+    assert replayed["content"][0] == thinking
+    assert replayed["content"][1]["type"] == "tool_use"
+
+
+async def test_broken_legacy_blocks_are_dropped_on_replay(hass):
+    """Sessions saved by <= 0.8.0 contain bare {"type": "thinking"} blocks."""
+    fake = FakeAsyncAnthropic().script(text_event("ok"))
+    store = SessionStore(hass)
+    await store.async_load()
+    session = await store.create()
+    client = _client(fake, ToolRegistry(hass, store))
+
+    history = [
+        Message(role="user", content=[{"type": "text", "text": "a"}]),
+        Message(
+            role="assistant",
+            content=[{"type": "thinking"}, {"type": "tool_use", "id": "t1", "name": "list_areas", "input": {}}],
+        ),
+        Message(role="user", content=[{"type": "tool_result", "tool_use_id": "t1", "content": "{}"}]),
+        Message(role="assistant", content=[{"type": "thinking"}]),  # nothing left → skipped
+        Message(role="user", content=[{"type": "text", "text": "b"}]),
+    ]
+    await client.stream_chat(history, session.id, _noop)
+
+    # calls[] holds the live list, which the reply was appended to afterwards.
+    sent = fake.calls[0]["messages"][:4]
+    assert [m["role"] for m in sent] == ["user", "assistant", "user", "user"]
+    assert sent[1]["content"] == [{"type": "tool_use", "id": "t1", "name": "list_areas", "input": {}}]
+
+
+async def test_history_gets_cache_breakpoint_and_dangling_tool_use_is_repaired(hass):
+    """Last block of every request carries cache_control (stored history
+    stays clean), and a stored tool_use without result no longer 400s."""
+    fake = FakeAsyncAnthropic().script(text_event("ok"))
+    store = SessionStore(hass)
+    await store.async_load()
+    session = await store.create()
+    client = ClaudeClient.__new__(ClaudeClient)
+    client._client = fake
+    client._default_model = "test"
+    client._tools = ToolRegistry(hass, store)
+
+    async def emit(e):
+        pass
+
+    history = [
+        Message(role="user", content=[{"type": "text", "text": "hi"}]),
+        Message(role="assistant", content=[{"type": "tool_use", "id": "t1", "name": "x", "input": {}}]),
+        Message(role="user", content=[{"type": "text", "text": "test"}]),
+    ]
+    await client.stream_chat(history, session.id, emit)
+
+    sent = fake.calls[0]["messages"]
+    assert sent[-1]["content"][0]["type"] == "tool_result"
+    assert sent[-1]["content"][0]["tool_use_id"] == "t1"
+    assert sent[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in history[-1].content[-1]

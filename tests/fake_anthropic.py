@@ -72,6 +72,19 @@ def tool_use_event(
     return events
 
 
+def thinking_tool_use_event(
+    *, tool_id: str, name: str, input_obj: dict, signature: str = "sig-abc"
+) -> list[Any]:
+    """A turn that thinks first (as current models do by default), then calls a tool."""
+    return [
+        N(type="content_block_start", index=0, content_block=N(type="thinking", id=None, name=None)),
+        N(type="content_block_delta", index=0, delta=N(type="thinking_delta", thinking="")),
+        N(type="content_block_delta", index=0, delta=N(type="signature_delta", signature=signature)),
+        N(type="content_block_stop", index=0),
+        *tool_use_event(tool_id=tool_id, name=name, input_obj=input_obj),
+    ]
+
+
 def truncated_text_event(text: str) -> list[Any]:
     """Simulates max_tokens hit after streaming text (no tool_use follows).
 
@@ -141,6 +154,15 @@ def truncated_mid_tool_use_event(
     return events
 
 
+class _FakeBlock:
+    def __init__(self, data: dict) -> None:
+        self.data = data
+        self.type = data["type"]
+
+    def model_dump(self, **_kwargs) -> dict:
+        return dict(self.data)
+
+
 class _FakeStreamCtx:
     def __init__(self, events: list[Any]) -> None:
         self._events = events
@@ -155,9 +177,52 @@ class _FakeStreamCtx:
         for ev in self._events:
             yield ev
 
+    async def get_final_message(self):
+        """Accumulate the events into a final message, like the real SDK."""
+        blocks: dict[int, dict] = {}
+        json_buf: dict[int, str] = {}
+        stop_reason = None
+        for ev in self._events:
+            if ev.type == "content_block_start":
+                cb = ev.content_block
+                if cb.type == "text":
+                    blocks[ev.index] = {"type": "text", "text": ""}
+                elif cb.type == "tool_use":
+                    blocks[ev.index] = {"type": "tool_use", "id": cb.id, "name": cb.name, "input": {}}
+                    json_buf[ev.index] = ""
+                elif cb.type == "thinking":
+                    blocks[ev.index] = {"type": "thinking", "thinking": "", "signature": ""}
+            elif ev.type == "content_block_delta":
+                block, d = blocks[ev.index], ev.delta
+                if d.type == "text_delta":
+                    block["text"] += d.text
+                elif d.type == "input_json_delta":
+                    json_buf[ev.index] += d.partial_json
+                elif d.type == "thinking_delta":
+                    block["thinking"] += d.thinking
+                elif d.type == "signature_delta":
+                    block["signature"] = d.signature
+            elif ev.type == "message_delta":
+                stop_reason = ev.delta.stop_reason
+        for idx, raw in json_buf.items():
+            try:
+                blocks[idx]["input"] = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                pass  # truncated mid-JSON
+        return N(
+            content=[_FakeBlock(blocks[i]) for i in sorted(blocks)],
+            stop_reason=stop_reason,
+            usage=N(
+                input_tokens=100,
+                output_tokens=20,
+                cache_creation_input_tokens=0,
+                cache_read_input_tokens=50,
+            ),
+        )
+
 
 class _FakeMessages:
-    def __init__(self, parent: "FakeAsyncAnthropic") -> None:
+    def __init__(self, parent: FakeAsyncAnthropic) -> None:
         self._parent = parent
 
     def stream(self, **kwargs):
@@ -178,7 +243,9 @@ class FakeAsyncAnthropic:
         self._scripted: list[list[Any]] = []
         self.calls: list[dict] = []
         self.messages = _FakeMessages(self)
+        # Same scripted responses for the beta endpoint (server-side fallback).
+        self.beta = N(messages=self.messages)
 
-    def script(self, *responses: list[Any]) -> "FakeAsyncAnthropic":
+    def script(self, *responses: list[Any]) -> FakeAsyncAnthropic:
         self._scripted.extend(responses)
         return self

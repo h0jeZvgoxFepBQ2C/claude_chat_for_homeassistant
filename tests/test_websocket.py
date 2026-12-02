@@ -1,8 +1,6 @@
 """WebSocket API tests — exercise the full integration via hass_ws_client."""
 from __future__ import annotations
 
-import pytest
-
 from .fake_anthropic import text_event, tool_use_event
 
 

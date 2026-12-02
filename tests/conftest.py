@@ -5,7 +5,7 @@ import sys
 from collections.abc import Generator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 # `homeassistant.components.frontend` requires the `hass_frontend` package
 # (the built JS bundle), which isn't installed in test envs. Stub it so the
@@ -34,7 +34,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):  # noqa: ARG001
 
 
 @pytest.fixture
-def fake_anthropic() -> Generator[FakeAsyncAnthropic, None, None]:
+def fake_anthropic() -> Generator[FakeAsyncAnthropic]:
     """Patch the AsyncAnthropic class used by claude_client to a scripted fake."""
     fake = FakeAsyncAnthropic()
     with patch(

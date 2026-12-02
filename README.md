@@ -28,19 +28,32 @@ A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your H
 ## What it does
 
 - Adds a **Claude Chat** entry to the HA sidebar.
-- Multiple persistent chat sessions, auto-titled after the first message (like ChatGPT).
+- Multiple persistent chat sessions, auto-titled after the first message (like ChatGPT). Navigation works like HA's settings: a chat list page, and each chat as its own page (with its own URL) with a back button.
 - Streaming responses over HA's websocket — markdown, code blocks, and tables render live as Claude types.
-- Model picker per session (Haiku / Sonnet / Opus); the choice is remembered.
+- Model and effort picker in the chat's ⋮ menu (live list from Anthropic's Models API, default Claude Opus 5.5); the choice is remembered. If the model's safety filter declines a request, the API automatically answers with a fallback model (server-side fallback, on models that support it).
+- Approximate cost per chat (from the token usage the API reports), retry / edit of your last message, and chats keep streaming when you reload or leave the page.
+- Chats can be deleted from the list (trash icon), empty ones in one go from the list's ⋮ menu.
 - **Stop** button to cancel a streaming response mid-flight.
 - Claude has a small, scoped set of HA tools:
   - `list_entities`, `get_entity`, `list_areas`
   - `list_dashboards`, `get_dashboard`, `list_lovelace_resources`
   - `list_automations`, `get_automation`, `list_services`
-  - **Debugging**: `list_automation_traces`, `get_automation_trace`, `get_state_history`, `list_repairs` (Settings → Repairs, incl. Spook) — ask *"why didn't my X automation fire yesterday"* and Claude pulls the trace, reads the conditions/triggers, and explains
+  - `list_scenes`, `get_scene`, `list_labels`, `list_orphaned_entities`
+  - `list_devices`, `list_floors`, `list_config_entries`
+  - **Debugging**: `get_error_log` (HA system log), `list_automation_traces`, `get_automation_trace`, `get_state_history`, `list_repairs` (Settings → Repairs, incl. Spook) — ask *"why didn't my X automation fire yesterday"* and Claude pulls the trace, reads the conditions/triggers, and explains
   - `propose_dashboard_update`, `propose_service_call`,
     `propose_automation_create`, `propose_automation_update`,
-    `propose_automation_delete` — all **stage** changes for your approval
+    `propose_automation_delete`, `propose_scene_*`, `propose_script_*`,
+    `propose_helper_*` (incl. zones and persons), `propose_entity_update`
+    (rename incl. entity_id, area, labels, disable/hide, Assist aliases and
+    exposure), `propose_entity_remove` (stale entities only),
+    `propose_device_update` (name, area, labels, disable),
+    `propose_registry_item` (create/update/delete areas, floors, labels),
+    `propose_config_entry_action` (reload/disable/enable an integration),
+    `propose_repair_ignore` — all **stage** changes for your approval
 - Dashboard edits show a unified diff. Service calls show the payload. Automations show the YAML. Nothing is applied without you clicking **Apply**.
+- Applied changes get an **Undo** button that restores the state from right before the change (not available for service calls, entity removal, integration reloads and deleting areas/floors/labels).
+- Open approvals are pinned above the message box as small cards with a diff preview — click one for the full change, or apply/reject straight from the card.
 
 ## Examples
 
@@ -58,20 +71,30 @@ A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your H
 2. Install **Claude Chat**.
 3. Restart Home Assistant.
 4. Settings → Devices & Services → **Add Integration** → search "Claude Chat".
-5. Paste your Anthropic API key (get one at [console.anthropic.com](https://console.anthropic.com)).
+5. Paste your Anthropic API key (get one at [console.anthropic.com](https://console.anthropic.com)) — or leave it empty and turn on MCP (next section) to use Claude through your Claude subscription.
+
+## Use it from claude.ai or Claude Desktop (MCP, with your Claude subscription)
+
+The panel chat calls Anthropic's API and needs an API key (billed per use). A Claude subscription (Pro, Max, Team, Enterprise) can't be used for that — but claude.ai and Claude Desktop can use this integration's tools over MCP:
+
+1. Claude Chat → **Configure** → turn on **Offer the tools over MCP**. (The API key is optional then; without it the panel is for approving changes only.)
+2. Add Home Assistant's built-in **Model Context Protocol Server** integration and select **Claude Chat (full access)** (or "All LLM APIs"). Only admin users can use it.
+3. In claude.ai → Settings → Connectors, add your Home Assistant MCP URL (`https://<your-home-assistant>/api/mcp`, must be reachable from the internet, e.g. via Home Assistant Cloud) and log in with your HA account.
+
+Claude then has the same tools as in the panel. Changes are still only staged: Claude asks you, then calls `apply_change` (claude.ai asks for permission before running write tools), or you approve them in the panel — they show up in a "claude.ai · ‹date›" chat.
 
 ## Limitations / not yet supported
 
 - YAML-mode dashboards are read-only (HA can't edit YAML files programmatically from a running integration).
 - Auto-generated default dashboards work — they're materialised in storage on first save.
 - **Automations**: create / update / delete is supported — Claude writes to `automations.yaml` and triggers `automation.reload`. Requires the default `automation: !include automations.yaml` line in `configuration.yaml`. Storage-mode-only automations (created in the UI without a YAML backing) are not yet supported for editing.
-- No support yet for: scene/script creation, energy config.
+- No support yet for: helpers created through a config flow (template, group, utility meter, …), energy config. See TODO.md.
 - Live HA state changes don't stream into the chat (Claude only sees what tools fetch when called).
 - Single integration instance only.
 
 ## Privacy
 
-The integration sends prompts and the **result of any tool calls Claude makes** (entity lists, dashboard configs, etc.) to Anthropic's API over HTTPS. It does not stream your full HA state — only what tools fetch. Sessions are stored locally in HA's `.storage/claude_chat.sessions`.
+The integration sends prompts and the **result of any tool calls Claude makes** (entity lists, dashboard configs, etc.) to Anthropic's API over HTTPS. Over MCP, tool results go to the MCP client you connected (claude.ai, Claude Desktop). It does not stream your full HA state — only what tools fetch. Sessions are stored locally in HA's `.storage/claude_chat.sessions`.
 
 ## Development
 

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_VERSION
+from .pricing import USAGE_FIELDS, cost_usd
 
 
 @dataclass
@@ -27,6 +28,7 @@ class PendingChange:
       - "pending"  — awaiting Apply / Reject (initial state)
       - "accepted" — user clicked Apply and it succeeded
       - "rejected" — user clicked Reject
+      - "reverted" — applied, then undone via the card's Undo button
     """
 
     id: str
@@ -40,6 +42,10 @@ class PendingChange:
     # not at the top of the chat.
     source_tool_use_id: str | None = None
     status: str = "pending"
+    # How to undo this change once applied — captured at apply time
+    # (ToolRegistry.apply_pending_change), consumed by revert_change. None
+    # for changes that can't be undone (service calls, entity removal).
+    undo: dict[str, Any] | None = None
 
 
 @dataclass
@@ -50,6 +56,8 @@ class Session:
     updated_at: float = field(default_factory=time.time)
     messages: list[Message] = field(default_factory=list)
     pending_changes: list[PendingChange] = field(default_factory=list)
+    # model id → token counters (see pricing.USAGE_FIELDS)
+    usage: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 class SessionStore:
@@ -74,6 +82,7 @@ class SessionStore:
                 pending_changes=[
                     PendingChange(**p) for p in raw.get("pending_changes", [])
                 ],
+                usage=raw.get("usage") or {},
             )
             self._sessions[session.id] = session
         self._loaded = True
@@ -89,6 +98,7 @@ class SessionStore:
                         "updated_at": s.updated_at,
                         "messages": [asdict(m) for m in s.messages],
                         "pending_changes": [asdict(p) for p in s.pending_changes],
+                        "usage": s.usage,
                     }
                     for s in self._sessions.values()
                 ]
@@ -107,6 +117,8 @@ class SessionStore:
                 "updated_at": s.updated_at,
                 "message_count": len(s.messages),
                 "has_pending": any(c.status == "pending" for c in s.pending_changes),
+                "pending_count": sum(c.status == "pending" for c in s.pending_changes),
+                "cost_usd": cost_usd(s.usage),
             }
             for s in sessions
         ]
@@ -139,6 +151,51 @@ class SessionStore:
     async def append_message(self, session_id: str, message: Message) -> None:
         session = self.get_or_raise(session_id)
         session.messages.append(message)
+        session.updated_at = time.time()
+        await self.async_save()
+
+    async def append_messages(self, session_id: str, messages: list[Message]) -> None:
+        """Append several messages in one synchronous step, then save.
+
+        A tool_use and its tool_result must land together: appending them one
+        await at a time let a cancelled stream persist a dangling tool_use,
+        which makes every later API call in the session fail with a 400.
+        """
+        if not messages:
+            return
+        session = self.get_or_raise(session_id)
+        session.messages.extend(messages)
+        session.updated_at = time.time()
+        await self.async_save()
+
+    def add_usage(self, session_id: str, model: str, usage: dict[str, int]) -> None:
+        """Accumulate token usage (saved with the next append/save)."""
+        session = self.get(session_id)
+        if session is None:
+            return
+        counters = session.usage.setdefault(model, dict.fromkeys(USAGE_FIELDS, 0))
+        for key in USAGE_FIELDS:
+            counters[key] = counters.get(key, 0) + usage.get(key, 0)
+
+    async def truncate_from(self, session_id: str, index: int) -> None:
+        """Drop messages[index:] (retry / edit of the last user message).
+
+        Still-pending changes proposed by the dropped turns are removed too;
+        resolved ones stay as history (they really happened).
+        """
+        session = self.get_or_raise(session_id)
+        dropped_tool_ids = {
+            b.get("id")
+            for m in session.messages[index:]
+            if m.role == "assistant"
+            for b in m.content
+            if b.get("type") == "tool_use"
+        }
+        del session.messages[index:]
+        session.pending_changes = [
+            c for c in session.pending_changes
+            if not (c.status == "pending" and c.source_tool_use_id in dropped_tool_ids)
+        ]
         session.updated_at = time.time()
         await self.async_save()
 

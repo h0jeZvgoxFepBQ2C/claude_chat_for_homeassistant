@@ -7,15 +7,26 @@ import voluptuous as vol
 from anthropic import AsyncAnthropic, AuthenticationError
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
-
-from .const import CONF_API_KEY, CONF_MODEL, DEFAULT_MODEL, DOMAIN
-
-STEP_USER_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_API_KEY): str,
-        vol.Optional(CONF_MODEL, default=DEFAULT_MODEL): str,
-    }
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
+
+from .const import CONF_API_KEY, CONF_MCP_ENABLED, CONF_MODEL, DEFAULT_MODEL, DOMAIN
+
+_PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+
+def _schema(api_key: str, model: str, mcp_enabled: bool) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Optional(CONF_API_KEY, default=api_key): _PASSWORD,
+            vol.Optional(CONF_MODEL, default=model): str,
+            vol.Optional(CONF_MCP_ENABLED, default=mcp_enabled): BooleanSelector(),
+        }
+    )
 
 
 async def _validate_api_key(api_key: str) -> None:
@@ -26,6 +37,22 @@ async def _validate_api_key(api_key: str) -> None:
         max_tokens=1,
         messages=[{"role": "user", "content": "hi"}],
     )
+
+
+async def _check(user_input: dict[str, Any], previous_key: str | None = None) -> dict[str, str]:
+    """Errors for the form: need a working key, or MCP as the only way in."""
+    api_key = (user_input.get(CONF_API_KEY) or "").strip()
+    if not api_key:
+        return {} if user_input.get(CONF_MCP_ENABLED) else {"base": "key_or_mcp"}
+    if api_key == previous_key:
+        return {}
+    try:
+        await _validate_api_key(api_key)
+    except AuthenticationError:
+        return {"base": "invalid_auth"}
+    except Exception:  # noqa: BLE001
+        return {"base": "cannot_connect"}
+    return {}
 
 
 class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -39,23 +66,26 @@ class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors: dict[str, str] = {}
         if user_input is not None:
-            try:
-                await _validate_api_key(user_input[CONF_API_KEY])
-            except AuthenticationError:
-                errors["base"] = "invalid_auth"
-            except Exception:  # noqa: BLE001
-                errors["base"] = "cannot_connect"
-            else:
+            errors = await _check(user_input)
+            if not errors:
                 return self.async_create_entry(
                     title="Claude Chat",
-                    data={CONF_API_KEY: user_input[CONF_API_KEY]},
+                    data={CONF_API_KEY: (user_input.get(CONF_API_KEY) or "").strip()},
                     options={
-                        CONF_MODEL: user_input.get(CONF_MODEL, DEFAULT_MODEL)
+                        CONF_MODEL: user_input.get(CONF_MODEL, DEFAULT_MODEL),
+                        CONF_MCP_ENABLED: bool(user_input.get(CONF_MCP_ENABLED)),
                     },
                 )
 
+        defaults = user_input or {}
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors
+            step_id="user",
+            data_schema=_schema(
+                defaults.get(CONF_API_KEY, ""),
+                defaults.get(CONF_MODEL, DEFAULT_MODEL),
+                bool(defaults.get(CONF_MCP_ENABLED, False)),
+            ),
+            errors=errors,
         )
 
     @staticmethod
@@ -64,20 +94,40 @@ class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
         return ClaudeChatOptionsFlow(config_entry)
 
 
+def current_api_key(entry) -> str:
+    """The key from the options (changed later) or the initial setup."""
+    return entry.options.get(CONF_API_KEY, entry.data.get(CONF_API_KEY, "")) or ""
+
+
 class ClaudeChatOptionsFlow(OptionsFlow):
     def __init__(self, config_entry) -> None:
-        self.config_entry = config_entry
+        self._entry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        previous_key = current_api_key(self._entry)
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            errors = await _check(user_input, previous_key)
+            if not errors:
+                return self.async_create_entry(
+                    title="",
+                    data={
+                        CONF_API_KEY: (user_input.get(CONF_API_KEY) or "").strip(),
+                        CONF_MODEL: user_input.get(CONF_MODEL, DEFAULT_MODEL),
+                        CONF_MCP_ENABLED: bool(user_input.get(CONF_MCP_ENABLED)),
+                    },
+                )
 
-        current_model = self.config_entry.options.get(CONF_MODEL, DEFAULT_MODEL)
+        opts = self._entry.options
+        defaults = user_input or {}
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {vol.Optional(CONF_MODEL, default=current_model): str}
+            data_schema=_schema(
+                defaults.get(CONF_API_KEY, previous_key),
+                defaults.get(CONF_MODEL, opts.get(CONF_MODEL, DEFAULT_MODEL)),
+                bool(defaults.get(CONF_MCP_ENABLED, opts.get(CONF_MCP_ENABLED, False))),
             ),
+            errors=errors,
         )
