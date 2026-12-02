@@ -77,7 +77,7 @@ class ClaudeChatConfigFlow(ConfigFlow, domain=DOMAIN):
             errors = await _check(user_input)
             if not errors:
                 return self.async_create_entry(
-                    title="Claude Chat",
+                    title="Claude Chat & Extended MCP",
                     data={CONF_API_KEY: (user_input.get(CONF_API_KEY) or "").strip()},
                     options={
                         CONF_MODEL: user_input.get(CONF_MODEL, DEFAULT_MODEL),

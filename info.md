@@ -1,6 +1,6 @@
-# Claude Chat for Home Assistant
+# Claude Chat & Extended MCP for Home Assistant
 
-A sidebar chat panel powered by Anthropic's Claude that can inspect your Home Assistant and modify your Lovelace dashboards.
+A sidebar chat panel powered by Anthropic's Claude that can inspect and change your Home Assistant — and the same tools for claude.ai and Claude Desktop over MCP.
 
 ## Features
 
@@ -13,5 +13,5 @@ A sidebar chat panel powered by Anthropic's Claude that can inspect your Home As
 
 1. Install via HACS.
 2. Restart Home Assistant.
-3. Settings → Devices & Services → Add Integration → "Claude Chat".
+3. Settings → Devices & Services → Add Integration → "Claude Chat & Extended MCP".
 4. Paste your Anthropic API key.

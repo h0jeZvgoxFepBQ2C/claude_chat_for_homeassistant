@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Claude Chat",
+        "title": "Claude Chat & Extended MCP",
         "description": "Enter an Anthropic API key (console.anthropic.com) to chat in the Home Assistant panel. Without a key you can still use the tools from claude.ai or Claude Desktop with your Claude subscription: turn on MCP below, then add Home Assistant's \"Model Context Protocol Server\" integration and pick \"Claude Chat (full access)\".",
         "data": {
           "api_key": "API key (optional with MCP)",
@@ -28,7 +28,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Claude Chat options",
+        "title": "Claude Chat & Extended MCP options",
         "description": "Without an API key the panel's chat is off; changes staged from claude.ai still show up there for approval.",
         "data": {
           "api_key": "API key (optional with MCP)",

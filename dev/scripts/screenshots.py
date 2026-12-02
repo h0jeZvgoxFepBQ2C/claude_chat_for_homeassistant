@@ -1,10 +1,10 @@
 """Capture the README screenshots from the live dev HA container.
 
 Runs two real conversations (a few cents of API usage on the default model,
-effort "low"), then shoots the chat, the approvals tray, the change preview,
-the ⋮ menu, the chat list, and a phone-sized list + chat. Nothing is applied.
-The list screenshot only shows the chats created by this run (filtered in the
-browser — other chats stay untouched).
+effort "low"), then shoots the chat (desktop: list + chat side by side), the
+approvals tray, the change preview, the ⋮ menu, and a phone-sized list + chat.
+Nothing is applied. The chat list only shows the chats created by this run
+(filtered in the browser — other chats stay untouched).
 
 Prereqs:
   - `make ha-up`, onboarding done, Claude Chat configured with an API key
@@ -53,6 +53,24 @@ async def shot(page: Page, name: str) -> None:
     print(f"  ✓ {path.name}")
 
 
+# Show only this run's chats in the list (browser-side filter).
+KEEP_ONLY_OUR_CHATS = """p => {
+  window.__keep = [];
+  const load = p._loadSessions.bind(p);
+  p._loadSessions = async () => {
+    await load();
+    p._sessions = p._sessions.filter(s => window.__keep.includes(s.id));
+    p._renderList();
+  };
+  p._sessions = [];
+  p._renderList();
+}"""
+
+
+async def keep(p, session_id: str) -> None:
+    await p.evaluate("(p, id) => { window.__keep.push(id); return p._loadSessions(); }", session_id)
+
+
 async def ask(page: Page, p, text: str) -> None:
     await p.evaluate("(p, t) => p._sendMessage(t)", text)
     await page.wait_for_timeout(500)
@@ -80,17 +98,23 @@ async def main() -> None:
         await page.wait_for_timeout(3500)  # auth redirect round-trip
         p = await panel(page)
         created: list[str] = []
+        await new_chat(page, p)
+        await p.evaluate(KEEP_ONLY_OUR_CHATS)
 
         print("→ sensor question")
         await new_chat(page, p)
         await ask(page, p, SENSOR_QUESTION)
         created.append(await p.evaluate("p => p._activeSessionId"))
+        await keep(p, created[-1])
+        await page.wait_for_timeout(300)
         await shot(page, "01_answer")
 
         print("→ two changes for approval")
         await new_chat(page, p)
         await ask(page, p, CHANGE_REQUEST)
         created.append(await p.evaluate("p => p._activeSessionId"))
+        await keep(p, created[-1])
+        await page.wait_for_timeout(300)
         cards = await p.evaluate("p => p.shadowRoot.querySelectorAll('.tray-card').length")
         print(f"  {cards} card(s) in the tray")
         await shot(page, "02_approvals_tray")
@@ -107,17 +131,11 @@ async def main() -> None:
         await shot(page, "04_chat_menu")
         await p.evaluate("p => p.shadowRoot.querySelector('#chat-menu').hidden = true")
 
-        print("→ chat list")
-        await p.evaluate("p => p._navigate('')")
-        await page.wait_for_timeout(800)
-        show_only = "(p, ids) => { p._sessions = p._sessions.filter(s => ids.includes(s.id)); p._renderList(); }"
-        await p.evaluate(show_only, created)
-        await shot(page, "05_chat_list")
-
         print("→ phone")
         await page.set_viewport_size(PHONE)
         await page.wait_for_timeout(600)
-        await p.evaluate(show_only, created)
+        await p.evaluate("p => p.shadowRoot.querySelector('#back').click()")
+        await page.wait_for_timeout(800)
         await shot(page, "06_mobile_list")
         await p.evaluate("(p, sid) => p._navigate('/' + sid)", created[1])
         await page.wait_for_timeout(1500)

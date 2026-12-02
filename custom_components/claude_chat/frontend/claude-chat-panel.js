@@ -26,10 +26,17 @@ const STYLES = `
     font-family: var(--paper-font-body1_-_font-family, "Roboto", sans-serif);
   }
 
-  /* ===== Pages: list ⇄ chat (like HA's settings pages) ===== */
+  /* ===== Layout =====
+     Desktop: chat list on the left, chat on the right.
+     Phone (HA's "narrow"): list and chat are separate pages with a back
+     button, like HA's settings pages. */
   .page { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
-  :host([data-view="list"]) .main { display: none; }
-  :host([data-view="chat"]) .list-page { display: none; }
+  :host(:not([narrow])) .list-page { flex: 0 0 320px; border-right: 1px solid var(--divider-color); }
+  :host(:not([narrow])) #back,
+  :host(:not([narrow])) .session-chevron { display: none; }
+  :host([narrow][data-view="list"]) .main { display: none; }
+  :host([narrow][data-view="chat"]) .list-page { display: none; }
+  .session-row.active { background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
   .toolbar {
     height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 4px;
     padding: 0 8px; border-bottom: 1px solid var(--divider-color);
@@ -68,10 +75,13 @@ const STYLES = `
     color: var(--warning-color, #ff9800); border: 1px solid currentColor;
   }
   .session-chevron { color: var(--secondary-text-color); font-size: 20px; }
-  .session-row .session-delete { width: 40px; height: 40px; color: var(--secondary-text-color); opacity: 0; }
-  .session-row:hover .session-delete, .session-row:focus-within .session-delete { opacity: 1; }
+  /* Trash only takes room on hover (always shown on touch screens). */
+  .session-row .session-delete { width: 40px; height: 40px; color: var(--secondary-text-color); display: none; }
+  .session-row:hover .session-delete, .session-row:focus-within .session-delete { display: grid; }
   .session-row .session-delete:hover { color: var(--error-color, #db4437); }
-  @media (hover: none) { .session-row .session-delete { opacity: 1; } }
+  @media (hover: none) { .session-row .session-delete { display: grid; } }
+  .session-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .session-badge { flex-shrink: 0; }
   .overflow-menu button[disabled] { opacity: 0.5; cursor: default; }
   .toolbar { position: relative; }
   .list-empty { padding: 48px 16px; text-align: center; color: var(--secondary-text-color); }
@@ -648,7 +658,13 @@ class ClaudeChatPanel extends HTMLElement {
   }
   get hass() { return this._hass; }
 
-  set narrow(_v) {}
+  set narrow(value) {
+    const narrow = !!value;
+    if (narrow === this._narrow) return;
+    this._narrow = narrow;
+    this.toggleAttribute("narrow", narrow);
+    this._maybeOpenLatest();
+  }
   set route(value) {
     const changed = value?.path !== this._route?.path;
     this._route = value;
@@ -707,9 +723,30 @@ class ClaudeChatPanel extends HTMLElement {
     try {
       const res = await this._send("claude_chat/list_sessions");
       this._sessions = res.sessions || [];
+      this._sessionsLoaded = true;
       this._renderList();
+      this._maybeOpenLatest();
     } catch (err) {
       this._showError("Could not load sessions: " + err.message);
+    }
+  }
+
+  // On the list URL: open the most recent chat. Desktop always (a chat is
+  // always shown next to the list); phone only when entering the panel — after
+  // tapping back, the list stays.
+  _maybeOpenLatest() {
+    if (!this._hass || !this._sessionsLoaded || this._routeSessionId()) return;
+    const entering = !this._entered;
+    this._entered = true;
+    if (this._narrow && !entering) return;
+    const latest = this._sessions[0];
+    if (latest) {
+      this._navigate(`/${latest.id}`, true);
+    } else if (!this._narrow && this._activeSession) {
+      this._activeSessionId = null;
+      this._activeSession = null;
+      this._renderHeader();
+      this._renderChat();
     }
   }
 
@@ -746,6 +783,7 @@ class ClaudeChatPanel extends HTMLElement {
     this._activeSession = res;
     this._view = "chat";
     this._applyView();
+    this._renderList();  // highlight the open chat (desktop)
     this._renderHeader();
     this._renderChat();
     this._renderAttachments();
@@ -1337,9 +1375,11 @@ class ClaudeChatPanel extends HTMLElement {
       this._view = "list";
       this._applyView();
       this._renderList();
+      this._maybeOpenLatest();
       return;
     }
     this._view = "chat";
+    this._entered = true;  // already in a chat: back must land on the list
     this._applyView();
     if (id === "new") {
       if (this._isStreaming) this._finishStreaming();
@@ -1350,6 +1390,7 @@ class ClaudeChatPanel extends HTMLElement {
         this._renderHeader();
         this._renderChat();
         this._restoreDraft();
+        this._renderList();
       }
       this.shadowRoot.querySelector("textarea")?.focus();
       return;
@@ -1598,14 +1639,14 @@ class ClaudeChatPanel extends HTMLElement {
         lastGroup = group;
       }
       const row = document.createElement("button");
-      row.className = "session-row";
+      row.className = "session-row" + (s.id === this._activeSessionId ? " active" : "");
       row.innerHTML = `
         <span class="session-avatar"><svg viewBox="0 0 24 24"><path d="M4,4H20A2,2 0 0,1 22,6V16A2,2 0 0,1 20,18H8L4,22V6A2,2 0 0,1 4,4Z"/></svg></span>
         <span class="session-text">
           <div class="session-title">${escapeHtml(s.title)}</div>
-          <div class="session-meta">${escapeHtml([formatDate(s.updated_at), `${s.message_count} msg`, formatCost(s.cost_usd)].filter(Boolean).join(" · "))}</div>
+          <div class="session-meta">${escapeHtml([formatDate(s.updated_at), formatCost(s.cost_usd)].filter(Boolean).join(" · "))}</div>
         </span>
-        ${s.has_pending ? `<span class="session-badge">${s.pending_count || ""} pending</span>` : ""}
+        ${s.has_pending ? `<span class="session-badge" title="${s.pending_count || ""} change(s) waiting for approval">● ${s.pending_count || ""}</span>` : ""}
         <span class="icon-btn session-delete" role="button" tabindex="0" aria-label="Delete chat" title="Delete chat">
           <svg viewBox="0 0 24 24"><path d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/></svg>
         </span>

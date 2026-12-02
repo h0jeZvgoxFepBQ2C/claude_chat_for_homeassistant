@@ -89,7 +89,7 @@ async def test_options_flow_toggles_mcp_without_revalidating_key(hass):
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     entry = MockConfigEntry(
-        domain=DOMAIN, data={CONF_API_KEY: "sk-old"}, options={CONF_MODEL: "m"}, title="Claude Chat"
+        domain=DOMAIN, data={CONF_API_KEY: "sk-old"}, options={CONF_MODEL: "m"}, title="Claude Chat & Extended MCP"
     )
     entry.add_to_hass(hass)
     validate = AsyncMock()

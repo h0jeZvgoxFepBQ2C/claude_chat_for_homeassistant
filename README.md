@@ -1,6 +1,8 @@
-# Claude Chat for Home Assistant
+# Claude Chat & Extended MCP for Home Assistant
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+
+*A chat panel for Home Assistant — and full-access MCP tools for claude.ai and Claude Desktop.*
 
 > ⚠ **Alpha — usable, feedback welcome.** This is a new integration; please run it on a non-critical instance for now and open issues for anything unexpected. End-to-end flows are covered by tests and live verification, but it hasn't yet had time to soak in the community.
 >
@@ -10,10 +12,10 @@ A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your H
 
 ## Screenshots
 
-**Ask about your home — Claude calls read-only tools (collapsible) and answers in plain language. Model, effort and the chat's cost sit in the header.**
+**On the desktop the chat list sits next to the open chat. Ask about your home — Claude calls read-only tools (collapsible) and answers in plain language. Model, effort and the chat's cost sit in the header.**
 ![answer](screenshots/01_answer.png)
 
-**Changes are only proposed. Open approvals are pinned above the message box, each with a preview of what changes.**
+**Changes are only proposed. Open approvals are pinned above the message box, each with a preview of what changes; the chat list shows how many are open and what each chat cost.**
 ![approvals tray](screenshots/02_approvals_tray.png)
 
 **Click a card for the full diff, then Apply or Reject — nothing is saved before that.**
@@ -22,17 +24,14 @@ A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your H
 **Model and effort in the chat's ⋮ menu**
 ![chat menu](screenshots/04_chat_menu.png)
 
-**Chat list like Home Assistant's own settings pages — open approvals and cost at a glance**
-![chat list](screenshots/05_chat_list.png)
-
-**On the phone**
+**On the phone the list and the chat are separate pages, with a back button to the list**
 
 <img src="screenshots/06_mobile_list.png" width="300" alt="chat list on a phone"> <img src="screenshots/07_mobile_chat.png" width="300" alt="chat on a phone">
 
 ## What it does
 
 - Adds a **Claude Chat** entry to the HA sidebar.
-- Multiple persistent chat sessions, auto-titled after the first message (like ChatGPT). Navigation works like HA's settings: a chat list page, and each chat as its own page (with its own URL) with a back button.
+- Multiple persistent chat sessions, auto-titled after the first message (like ChatGPT). On the desktop the chat list and the open chat sit side by side; on the phone they are separate pages with a back button. Each chat has its own URL, and the latest chat opens when you enter the panel.
 - Streaming responses over HA's websocket — markdown, code blocks, and tables render live as Claude types.
 - Model and effort picker in the chat's ⋮ menu (live list from Anthropic's Models API, default Claude Opus 5.5); the choice is remembered. If the model's safety filter declines a request, the API automatically answers with a fallback model (server-side fallback, on models that support it).
 - Approximate cost per chat (from the token usage the API reports), retry / edit of your last message, and chats keep streaming when you reload or leave the page.
@@ -72,16 +71,16 @@ A sidebar chat panel powered by Anthropic's Claude. Ask Claude to inspect your H
 ## Installation (HACS)
 
 1. HACS → Integrations → ⋮ → Custom repositories → add this repo, category "Integration".
-2. Install **Claude Chat**.
+2. Install **Claude Chat & Extended MCP**.
 3. Restart Home Assistant.
-4. Settings → Devices & Services → **Add Integration** → search "Claude Chat".
+4. Settings → Devices & Services → **Add Integration** → search "Claude Chat & Extended MCP".
 5. Paste your Anthropic API key (get one at [console.anthropic.com](https://console.anthropic.com)) — or leave it empty and turn on MCP (next section) to use Claude through your Claude subscription.
 
 ## Use it from claude.ai or Claude Desktop (MCP, with your Claude subscription)
 
 The panel chat calls Anthropic's API and needs an API key (billed per use). A Claude subscription (Pro, Max, Team, Enterprise) can't be used for that — but claude.ai and Claude Desktop can use this integration's tools over MCP:
 
-1. Claude Chat → **Configure** → turn on **Offer the tools over MCP**. (The API key is optional then; without it the panel is for approving changes only.)
+1. Claude Chat & Extended MCP → **Configure** → turn on **Offer the tools over MCP**. (The API key is optional then; without it the panel is for approving changes only.)
 2. Add Home Assistant's built-in **Model Context Protocol Server** integration and select **Claude Chat (full access)** (or "All LLM APIs"). Only admin users can use it.
 3. In claude.ai → Settings → Connectors, add your Home Assistant MCP URL (`https://<your-home-assistant>/api/mcp`, must be reachable from the internet, e.g. via Home Assistant Cloud) and log in with your HA account.
 

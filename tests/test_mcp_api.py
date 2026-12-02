@@ -18,7 +18,7 @@ from custom_components.claude_chat.tools import TOOL_DEFINITIONS
 
 
 async def _setup(hass, **options):
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: ""}, options=options, title="Claude Chat")
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: ""}, options=options, title="Claude Chat & Extended MCP")
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

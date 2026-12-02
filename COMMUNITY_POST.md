@@ -1,8 +1,8 @@
-# Claude Chat for Home Assistant — chat panel + dashboard editing with diff approval
+# Claude Chat & Extended MCP for Home Assistant — chat panel + MCP tools, with diff approval
 
 Hey everyone 👋
 
-I've been hacking on a custom integration that adds a **Claude Chat** entry to the HA sidebar. The idea: a real chat panel (multiple sessions, like ChatGPT) where I can say things like *"add a card to my test dashboard with the living room temperature as a gauge"* and Claude generates the change, shows me a unified diff, and only applies it after I click **Apply**.
+I've been hacking on a custom integration, **Claude Chat & Extended MCP**: it adds a **Claude Chat** entry to the HA sidebar and offers the same tools to claude.ai and Claude Desktop over MCP. The idea: a real chat panel (multiple sessions, like ChatGPT) where I can say things like *"add a card to my test dashboard with the living room temperature as a gauge"* and Claude generates the change, shows me a unified diff, and only applies it after I click **Apply**.
 
 It's different from HA's built-in `anthropic` integration, which is a voice/Assist agent. This one is a **dashboard authoring co-pilot** — its tools are wired into Lovelace storage and HA service calls, with a hard "diff + approve" gate so nothing changes without a click.
 

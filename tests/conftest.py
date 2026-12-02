@@ -63,7 +63,7 @@ async def configured_entry(hass, fake_anthropic):  # noqa: ARG001
         domain=DOMAIN,
         data={CONF_API_KEY: "sk-test"},
         options={CONF_MODEL: "claude-haiku-4-5-20251001"},
-        title="Claude Chat",
+        title="Claude Chat & Extended MCP",
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

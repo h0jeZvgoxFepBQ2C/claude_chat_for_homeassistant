@@ -1,6 +1,7 @@
 """E2E check of the panel against the dev HA container.
 
-Covers: list ⇄ chat navigation (incl. browser back/forward and deep links),
+Covers: desktop split view and phone page navigation (incl. opening the
+latest chat on entry, back staying on the list, browser back/forward),
 the pinned approvals tray, deleting a chat from the list, and the ⋮ menus.
 With --live it also exercises retry and re-attaching to a running answer
 after a reload — that makes a few real (cheap, Haiku) API calls.
@@ -76,23 +77,50 @@ async def main() -> None:
         await login_if_needed(page)
         await page.wait_for_timeout(3500)  # auth redirect round-trip
         p = await panel(page)
-        check("starts on the list", (await state(p))["view"] == "list")
 
+        # --- desktop: list and chat side by side, latest chat open -------
         sid = await make_session(p, "E2E panel test")
+        other = await make_session(p, "E2E panel test 2")
+        await page.goto(f"{HA_URL}/claude-chat")
+        await page.wait_for_timeout(2500)
+        p = await panel(page)
+        s = await state(p)
+        check("desktop: entering opens the latest chat", s["view"] == "chat" and s["path"].endswith(other), s)
+        both = await p.evaluate(
+            "p => [getComputedStyle(p.shadowRoot.querySelector('.list-page')).display,"
+            " getComputedStyle(p.shadowRoot.querySelector('.main')).display,"
+            " getComputedStyle(p.shadowRoot.querySelector('#back')).display]"
+        )
+        check("desktop: list and chat both visible, no back button",
+              both[0] != "none" and both[1] != "none" and both[2] == "none", both)
+        await p.evaluate("(p, sid) => p._navigate('/' + sid)", sid)
+        await page.wait_for_timeout(1000)
+        active = await p.evaluate("p => p.shadowRoot.querySelector('.session-row.active .session-title')?.textContent")
+        check("desktop: open chat is highlighted in the list", active == "E2E panel test", active)
+
+        # --- phone: separate pages with a back button ---------------------
+        await page.set_viewport_size({"width": 400, "height": 800})
+        await page.goto(f"{HA_URL}/claude-chat")
+        await page.wait_for_timeout(2500)
+        p = await panel(page)
+        s = await state(p)
+        check("phone: entering opens the latest chat", s["view"] == "chat" and s["path"].endswith(other), s)
+        await p.evaluate("p => p.shadowRoot.querySelector('#back').click()")
+        await page.wait_for_timeout(800)
+        s = await state(p)
+        check("phone: back → list, and it stays there", s["view"] == "list" and s["path"].endswith("/claude-chat"), s)
         await p.evaluate("(p, sid) => p._navigate('/' + sid)", sid)
         await page.wait_for_timeout(1000)
         s = await state(p)
-        check("open chat → own URL", s["view"] == "chat" and s["path"].endswith(sid), s)
-
-        await p.evaluate("p => p.shadowRoot.querySelector('#back').click()")
-        await page.wait_for_timeout(600)
-        check("back → list", (await state(p))["view"] == "list")
+        check("phone: tap a chat → its page", s["view"] == "chat" and s["path"].endswith(sid), s)
+        await page.go_back()
+        await page.wait_for_timeout(800)
+        check("phone: browser back → list", (await state(p))["view"] == "list")
         await page.go_forward()
         await page.wait_for_timeout(1000)
-        check("browser forward → chat", (await state(p))["view"] == "chat")
-        await page.go_back()
-        await page.wait_for_timeout(600)
-        check("browser back → list", (await state(p))["view"] == "list")
+        check("phone: browser forward → chat", (await state(p))["view"] == "chat")
+        await page.set_viewport_size({"width": 1100, "height": 800})
+        await page.wait_for_timeout(500)
 
         # Approvals tray (injected changes — nothing is applied).
         await p.evaluate("(p, sid) => p._navigate('/' + sid)", sid)
@@ -119,9 +147,7 @@ async def main() -> None:
         await page.wait_for_timeout(200)
         check("chat ⋮ menu lists models", await p.evaluate("p => p.shadowRoot.querySelectorAll('#chat-menu [data-model]').length > 0"))
 
-        # Delete from the list.
-        await p.evaluate("p => p._navigate('')")
-        await page.wait_for_timeout(800)
+        # Delete from the list (desktop: the list is always visible).
         await p.evaluate("p => p.shadowRoot.querySelector('#list-menu-btn').click()")
         await page.wait_for_timeout(200)
         check("list ⋮ offers deleting empty chats", await p.evaluate(
@@ -136,7 +162,8 @@ async def main() -> None:
         )
         await page.wait_for_timeout(1200)
         gone = await p.evaluate("(p, sid) => !p._sessions.some(s => s.id === sid)", sid)
-        check("trash icon deletes the chat", gone and (await state(p))["view"] == "list")
+        check("trash icon deletes the chat", gone)
+        await p.evaluate("(p, sid) => p._send('claude_chat/delete_session', {session_id: sid})", other)
 
         if LIVE:
             await page.goto(f"{HA_URL}/claude-chat/new")
