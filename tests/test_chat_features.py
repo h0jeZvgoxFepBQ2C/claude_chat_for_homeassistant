@@ -138,9 +138,62 @@ async def test_server_side_fallback_only_for_supporting_models(hass, hass_ws_cli
     sid = await _new_session(client)
     await _send(client, sid, text="x", model="claude-opus-5-5")
     assert fake_anthropic.calls[-1]["fallbacks"] == "default"
-    assert fake_anthropic.calls[-1]["betas"] == ["server-side-fallback-2026-07-01"]
+    assert fake_anthropic.calls[-1]["betas"] == [
+        "server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01",
+    ]
+    assert fake_anthropic.calls[-1]["thinking"] == {
+        "type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+    }
     await _send(client, sid, text="y", model="claude-haiku-4-5")
-    assert "fallbacks" not in fake_anthropic.calls[-1]
+    for key in ("fallbacks", "betas", "thinking"):
+        assert key not in fake_anthropic.calls[-1]
+
+
+async def test_system_prompt_stable_and_state_note_frozen(
+    hass, hass_ws_client, configured_entry, fake_anthropic
+):
+    """Newer models bind thinking blocks to the exact prefix (#9): the system
+    prompt never changes within a chat, the proposal status travels as a
+    note frozen on the user message it was sent with."""
+    from custom_components.claude_chat.claude_client import _to_api_messages
+    from custom_components.claude_chat.storage import PendingChange
+
+    fake_anthropic.script(text_event("a"), text_event("b"), text_event("c"))
+    client = await hass_ws_client(hass)
+    sid = await _new_session(client)
+    store = hass.data[DOMAIN]["store"]
+    await _send(client, sid, text="one", model="claude-opus-5-5")
+    await store.add_pending(
+        sid, PendingChange(id="p1", kind="helper_create", summary="add toggle", payload={})
+    )
+    await _send(client, sid, text="two", model="claude-opus-5-5")
+    await store.set_change_status(sid, "p1", "accepted")
+    done = await _send(client, sid, text="three", model="claude-opus-5-5")
+
+    calls = fake_anthropic.calls
+    assert calls[0]["system"] == calls[1]["system"] == calls[2]["system"]
+    assert not any("add toggle" in b["text"] for b in calls[2]["system"])
+
+    session = store.get(sid)
+    users = [m for m in session.messages if m.role == "user"]
+    assert users[0].state_note is None
+    assert "⏳ pending: add toggle" in users[1].state_note
+    assert "✓ accepted: add toggle" in users[2].state_note
+    assert "MUST still call the corresponding propose_* tool" in users[2].state_note
+
+    api = _to_api_messages(session.messages, hass, sid)
+    api_users = [m for m in api if m["role"] == "user"]
+    assert api_users[1]["content"][0] == {"type": "text", "text": "two"}
+    assert api_users[1]["content"][-1] == {"type": "text", "text": users[1].state_note}
+    # The older note is unchanged after the status changed — same bytes as
+    # in the request that created it.
+    sent_two = [m for m in calls[2]["messages"] if m["role"] == "user"][1]["content"]
+    assert sent_two[-1]["text"] == users[1].state_note
+    assert "⏳ pending" in sent_two[-1]["text"]
+
+    # The panel renders `content` only; the note is a separate key.
+    for m in done["session"]["messages"]:
+        assert not any("Session state" in b.get("text", "") for b in m["content"])
 
 
 def test_after_fallback_drops_declined_thinking_and_tools():

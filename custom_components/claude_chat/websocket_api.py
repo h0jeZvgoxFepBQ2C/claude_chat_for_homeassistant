@@ -24,7 +24,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from .claude_client import ClaudeClient
+from .claude_client import ClaudeClient, _session_state_block
 from .const import CONF_MCP_ENABLED, DOMAIN
 from .media import delete_session_media, save_image
 from .pricing import cost_usd
@@ -314,7 +314,13 @@ async def ws_send_message(
         await store.truncate_from(session.id, replace_index)
     is_first_user_message = not any(m.role == "user" for m in session.messages)
 
-    user_message = Message(role="user", content=content_blocks)
+    # Snapshot of the proposals' status, frozen on this message (see
+    # _session_state_block) so earlier requests' prefixes never change.
+    user_message = Message(
+        role="user",
+        content=content_blocks,
+        state_note=_session_state_block(store, session.id) or None,
+    )
     await store.append_message(session.id, user_message)
     connection.send_result(msg["id"], {"streaming": True})
 

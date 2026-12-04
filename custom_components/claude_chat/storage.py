@@ -18,6 +18,11 @@ class Message:
     role: str
     content: list[dict[str, Any]]
     created_at: float = field(default_factory=time.time)
+    # Status of the chat's proposals when this user message was sent. Sent to
+    # the API as a trailing text block of this message (never recomputed, so
+    # the prompt prefix stays byte-identical for preserved thinking). Not
+    # shown in the panel.
+    state_note: str | None = None
 
 
 @dataclass

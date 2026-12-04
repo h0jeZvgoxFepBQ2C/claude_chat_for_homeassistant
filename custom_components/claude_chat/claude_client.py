@@ -37,9 +37,10 @@ Rules:
   Never tell the user to "reject the old one first" or "please \
   reject the old version" — that just confuses them. Just say what changed and ask \
   them to review.
-- Each request includes a [Session state] block at the end of this system \
-  prompt listing the status of past proposals (✓ applied, ✗ rejected, \
-  ⏳ pending). This is INFORMATIONAL — it tells you what the user has \
+- A user message may end with a [Session state] block (added by the \
+  integration, not typed by the user) listing the status of past proposals \
+  at the time that message was sent (✓ applied, ✗ rejected, ⏳ pending). \
+  The newest one is current. This is INFORMATIONAL — it tells you what the user has \
   decided. It does NOT mean you should skip proposing new changes. \
   Use it only to (a) avoid saying "please confirm everything" when items \
   are already ✓ Applied, (b) reference past decisions if the user asks, \
@@ -171,6 +172,14 @@ FALLBACK_MODEL_PREFIXES = (
     "claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5",
 )
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models that bind each thinking block to the exact prompt prefix it was
+# produced with. A mismatching block is dropped instead of failing the request
+# (safety net — the prefix is kept stable, see _session_state_block).
+BLOCK_BINDING_MODEL_PREFIXES = (
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2",
+)
+BLOCK_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 TITLE_MODEL = "claude-haiku-5-5"
 
 
@@ -279,9 +288,10 @@ class ClaudeClient:
         api_messages = _to_api_messages(history, self._tools.hass, session_id)
         new_messages: list[Message] = []
 
-        # Build system prompt — SYSTEM_PROMPT is static so it gets a cache
-        # breakpoint; the session-state block (dynamic) goes in a second block
-        # after the cache marker so the cache hit still applies to the static part.
+        # The system prompt must be identical on every request of a session:
+        # newer models reject replayed thinking blocks when the prefix they
+        # were produced with changed. Dynamic session state therefore goes
+        # into the user messages (Message.state_note), never in here.
         system_blocks: list[dict[str, Any]] = [
             {
                 "type": "text",
@@ -293,9 +303,6 @@ class ClaudeClient:
         hint = language_hint(self._tools.hass)
         if hint:
             system_blocks.append({"type": "text", "text": hint})
-        state_block = _session_state_block(self._tools.store, session_id)
-        if state_block:
-            system_blocks.append({"type": "text", "text": state_block})
 
         # Mark the last tool definition so the entire tool list is cached.
         tools_with_cache = [*TOOL_DEFINITIONS]
@@ -305,11 +312,8 @@ class ClaudeClient:
             assistant_blocks: list[dict[str, Any]] = []
             stop_reason: str | None = None
 
-            uses_fallback = active_model.startswith(FALLBACK_MODEL_PREFIXES)
-            stream_api = self._client.beta.messages if uses_fallback else self._client.messages
-            fallback_kwargs = (
-                {"betas": [FALLBACK_BETA], "fallbacks": "default"} if uses_fallback else {}
-            )
+            beta_kwargs = _beta_kwargs(active_model)
+            stream_api = self._client.beta.messages if beta_kwargs else self._client.messages
             async with stream_api.stream(
                 model=active_model,
                 max_tokens=DEFAULT_MAX_TOKENS,
@@ -317,7 +321,7 @@ class ClaudeClient:
                 tools=tools_with_cache,
                 messages=_with_history_breakpoint(api_messages),
                 **extra,
-                **fallback_kwargs,
+                **beta_kwargs,
             ) as stream:
                 # Live events only drive the UI (text deltas, tool chips).
                 async for event in stream:
@@ -338,6 +342,8 @@ class ClaudeClient:
                 # the next tool-loop turn fails with a 400.
                 final = await stream.get_final_message()
 
+            for t in getattr(final, "input_transformations", None) or []:
+                _LOGGER.debug("Input transformation applied by the API: %s", t)
             stop_reason = final.stop_reason
             # After a fallback, `model` names the model that actually answered.
             served_by = getattr(final, "model", None) or active_model
@@ -426,20 +432,48 @@ class ClaudeClient:
         return new_messages
 
 
-def _session_state_block(store, session_id: str) -> str:
-    """Build a [Session state] summary of past proposals for the system prompt.
+def _beta_kwargs(model: str) -> dict[str, Any]:
+    """Beta request params for `model`; {} means the regular endpoint."""
+    betas: list[str] = []
+    kwargs: dict[str, Any] = {}
+    if model.startswith(FALLBACK_MODEL_PREFIXES):
+        betas.append(FALLBACK_BETA)
+        kwargs["fallbacks"] = "default"
+    if model.startswith(BLOCK_BINDING_MODEL_PREFIXES):
+        # block_binding without the beta header is a 400 — always both.
+        betas.append(BLOCK_BINDING_BETA)
+        kwargs["thinking"] = {
+            "type": "adaptive",
+            "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+        }
+    if betas:
+        kwargs["betas"] = betas
+    return kwargs
 
-    Returns "" when there are no proposals yet — no point telling Claude
-    about an empty list.
+
+def _session_state_block(store, session_id: str) -> str:
+    """Build a [Session state] summary of past proposals.
+
+    Stored once on the user message being sent (Message.state_note) and
+    replayed unchanged after it — never put in the system prompt, which must
+    stay byte-identical so newer models accept earlier thinking blocks.
+    Returns "" when there are no proposals yet.
     """
     session = store.get(session_id) if store else None
     if not session or not session.pending_changes:
         return ""
     icon = {"accepted": "✓", "rejected": "✗", "pending": "⏳", "reverted": "↩"}
-    lines = ["[Session state — status of past proposals in this chat]"]
+    lines = [
+        "[Session state — status of past proposals in this chat, added "
+        "automatically (not typed by the user). INFORMATIONAL only.]"
+    ]
     for c in session.pending_changes:
         prefix = icon.get(c.status, "?")
         lines.append(f"{prefix} {c.status}: {c.summary} ({c.kind})")
+    lines.append(
+        "If the user asks for a new change, you MUST still call the corresponding "
+        "propose_* tool — describing the change in text without staging it is a bug."
+    )
     return "\n".join(lines)
 
 
@@ -479,6 +513,8 @@ def _to_api_messages(history: list[Message], hass, session_id: str) -> list[dict
                 continue
         if any(b.get("type") == "image_ref" for b in content):
             content = to_api_content(hass, session_id, content)
+        if m.role == "user" and m.state_note:
+            content = [*content, {"type": "text", "text": m.state_note}]
         out.append({"role": m.role, "content": content})
 
     out = _repair_tool_pairs(out)
