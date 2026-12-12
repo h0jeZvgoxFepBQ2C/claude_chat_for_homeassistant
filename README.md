@@ -8,8 +8,6 @@
 - Every change is a reviewable diff. Nothing is saved until you approve it, and most changes have Undo.
 - Use it in the HA sidebar (with an Anthropic API key) or from claude.ai / Claude Desktop with your Claude subscription (MCP).
 
-Early release: usable, but try it on a non-critical instance first and please report issues.
-
 ## Screenshots
 
 **Ask about your home: Claude reads what it needs and answers.**
