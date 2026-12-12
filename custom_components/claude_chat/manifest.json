@@ -1,7 +1,7 @@
 {
   "domain": "claude_chat",
   "name": "Claude Chat & Extended MCP",
-  "after_dependencies": ["recorder", "trace"],
+  "after_dependencies": ["hassio", "recorder", "trace"],
   "codeowners": ["@h0jeZvgoxFepBQ2C"],
   "config_flow": true,
   "dependencies": ["websocket_api", "frontend", "http", "lovelace"],
@@ -10,5 +10,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/h0jeZvgoxFepBQ2C/claude_chat_for_homeassistant/issues",
   "requirements": ["anthropic>=2.3.0"],
-  "version": "1.1.0"
+  "version": "1.1.1"
 }
