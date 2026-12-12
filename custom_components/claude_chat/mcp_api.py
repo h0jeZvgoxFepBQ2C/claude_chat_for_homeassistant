@@ -21,7 +21,7 @@ from homeassistant.helpers import llm
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_MCP_ALLOW_APPLY, DOMAIN
-from .tools import TOOL_DEFINITIONS
+from .tools import tool_definitions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -322,7 +322,7 @@ class ClaudeChatLLMAPI(llm.API):
                 tools=[],
             )
         runtime = self.hass.data.get(DOMAIN) or {}
-        definitions = [*TOOL_DEFINITIONS, *MCP_ONLY_TOOLS]
+        definitions = [*tool_definitions(self.hass), *MCP_ONLY_TOOLS]
         if not _apply_allowed(runtime):
             definitions = [d for d in definitions if d["name"] != "apply_change"]
         tools = [_ClaudeChatTool(d) for d in definitions]

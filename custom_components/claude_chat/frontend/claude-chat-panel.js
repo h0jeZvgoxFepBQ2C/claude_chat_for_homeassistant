@@ -2286,6 +2286,18 @@ function payloadHtml(change) {
     text = `${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`;
   } else if (change.kind === "resource_add") {
     text = `${p.res_type}: ${p.url}`;
+  } else if (change.kind === "app_repository_add") {
+    text = `Add app repository: ${p.url}`;
+  } else if (change.kind === "app_install") {
+    text = `Install app: ${p.name} (${p.slug}) ${p.version || ""}`.trim();
+  } else if (change.kind === "app_action") {
+    text = `${p.action} → ${p.name} (${p.slug})`;
+  } else if (change.kind === "hacs_repository_add") {
+    text = `Add HACS repository: ${p.repository} (${p.category})`;
+  } else if (change.kind === "hacs_download") {
+    text = `${p.add_repository ? "Add + download" : "Download"}: ${p.repository} (${p.category})`
+      + `${p.version ? ` @ ${p.version}` : ""}`
+      + `${p.category === "integration" ? "\nRestart Home Assistant afterwards." : ""}`;
   } else if (p.yaml) {
     text = p.yaml;
   }
@@ -2451,6 +2463,7 @@ const KIND_ICONS = {
   integration: "M20.5,11H19V7C19,5.89 18.1,5 17,5H13V3.5A2.5,2.5 0 0,0 10.5,1A2.5,2.5 0 0,0 8,3.5V5H4A2,2 0 0,0 2,7V10.8H3.5C5,10.8 6.2,12 6.2,13.5C6.2,15 5,16.2 3.5,16.2H2V20A2,2 0 0,0 4,22H7.8V20.5C7.8,19 9,17.8 10.5,17.8C12,17.8 13.2,19 13.2,20.5V22H17A2,2 0 0,0 19,20V16H20.5A2.5,2.5 0 0,0 23,13.5A2.5,2.5 0 0,0 20.5,11Z",
   label: "M5.5,7A1.5,1.5 0 0,1 4,5.5A1.5,1.5 0 0,1 5.5,4A1.5,1.5 0 0,1 7,5.5A1.5,1.5 0 0,1 5.5,7M21.41,11.58L12.41,2.58C12.05,2.22 11.55,2 11,2H4C2.89,2 2,2.89 2,4V11C2,11.55 2.22,12.05 2.59,12.41L11.58,21.41C11.95,21.77 12.45,22 13,22C13.55,22 14.05,21.77 14.41,21.41L21.41,14.41C21.78,14.05 22,13.55 22,13C22,12.44 21.77,11.94 21.41,11.58Z",
   area: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  package: "M5.12,5L5.93,4H17.93L18.87,5M12,17.5L6.5,12H10V10H14V12H17.5L12,17.5M20.54,5.23L19.15,3.55C18.88,3.21 18.47,3 18,3H6C5.53,3 5.12,3.21 4.84,3.55L3.46,5.23C3.17,5.57 3,6 3,6.5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V6.5C21,6 20.83,5.57 20.54,5.23Z",
   edit: "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",
 };
 
@@ -2467,6 +2480,7 @@ function kindIcon(kind = "") {
     : kind === "resource_add" || kind === "config_entry_action" ? "integration"
     : kind.startsWith("label") ? "label"
     : kind.startsWith("area") || kind.startsWith("floor") ? "area"
+    : kind.startsWith("app_") || kind.startsWith("hacs_") ? "package"
     : "edit";
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${KIND_ICONS[key]}"/></svg>`;
 }
@@ -2510,6 +2524,16 @@ function targetKeyFor(change) {
       return `config_entry:${p.entry_id || ""}`;
     case "repair_ignore":
       return `repair:${p.domain || ""}:${p.issue_id || ""}`;
+    // Mirrors app_target_key / hacs_target_key in Python.
+    case "app_repository_add":
+      return `app_repository:${normAppUrl(p.url)}`;
+    case "app_install":
+    case "app_action":
+      return `app:${p.slug || ""}`;
+    case "hacs_repository_add":
+      return `hacs_repository:${String(p.repository || "").toLowerCase()}`;
+    case "hacs_download":
+      return `hacs_download:${String(p.repository || "").toLowerCase()}`;
     default: {
       // area_* / floor_* / label_* — mirrors registry_target_key in Python.
       const m = /^(area|floor|label)_(create|update|delete)$/.exec(change.kind);
@@ -2524,6 +2548,12 @@ function targetKeyFor(change) {
 }
 
 // --- helpers ----------------------------------------------------------------
+
+// Same as _norm_url in app_tools.py.
+function normAppUrl(url) {
+  const u = String(url || "").trim().replace(/\/+$/, "");
+  return u.endsWith(".git") ? u.slice(0, -4) : u;
+}
 
 function escapeHtml(s) {
   return String(s)
@@ -2575,6 +2605,7 @@ function changeTitle(change) {
     p.device_name || p.item_name || p.fields?.name || p.title
     || p.config?.alias || p.config?.name
     || p.entity_id || p.automation_id || p.script_id || p.scene_id
+    || p.name || p.repository
     || p.url_path || p.path || p.url
     || (p.service ? `${p.domain}.${p.service}` : "")
     || change.summary || change.kind
@@ -2610,6 +2641,11 @@ function labelForKind(kind) {
   if (kind === "device_update") return "Pending: update device";
   if (kind === "config_entry_action") return "Pending: integration action";
   if (kind === "repair_ignore") return "Pending: ignore repair";
+  if (kind === "app_repository_add") return "Pending: add app repository";
+  if (kind === "app_install") return "Pending: install app";
+  if (kind === "app_action") return "Pending: app action";
+  if (kind === "hacs_repository_add") return "Pending: add HACS repository";
+  if (kind === "hacs_download") return "Pending: HACS download";
   const m = /^(area|floor|label)_(create|update|delete)$/.exec(kind);
   if (m) return `Pending: ${m[2]} ${m[1]}`;
   return "Pending change: " + kind;

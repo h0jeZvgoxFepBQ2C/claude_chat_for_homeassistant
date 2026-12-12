@@ -13,7 +13,7 @@ from .const import DEFAULT_MAX_TOKENS, MAX_TURNS_PER_REQUEST
 from .media import to_api_content
 from .pricing import usage_from_response
 from .storage import Message
-from .tools import TOOL_DEFINITIONS, ToolRegistry
+from .tools import ToolRegistry, tool_definitions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -305,7 +305,7 @@ class ClaudeClient:
             system_blocks.append({"type": "text", "text": hint})
 
         # Mark the last tool definition so the entire tool list is cached.
-        tools_with_cache = [*TOOL_DEFINITIONS]
+        tools_with_cache = tool_definitions(self._tools.hass)
         tools_with_cache[-1] = {**tools_with_cache[-1], "cache_control": {"type": "ephemeral"}}
 
         for turn in range(MAX_TURNS_PER_REQUEST):

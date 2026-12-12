@@ -38,6 +38,7 @@ HA's built-in MCP server is made for using your home: control devices, read stat
 | Disable or enable integrations | | ✓ |
 | Repairs (read, ignore) | | ✓ |
 | `www` files & Lovelace resources | | ✓ |
+| Install apps (add-ons) and HACS repositories | | ✓ |
 | Review before apply, with Undo | | ✓ |
 | Change history in the panel | | ✓ |
 
@@ -70,6 +71,8 @@ Changes made over MCP are only staged; you approve them in the panel's Changes s
 | Integrations | config entries | reload, disable, enable |
 | Troubleshooting | error log, repairs | ignore a repair |
 | `www` files, Lovelace resources | list, read | write a file, add a resource |
+| Apps (formerly add-ons; HA OS / Supervised only) | installed apps, store, repositories | add a repository, install; start, stop, restart, update, uninstall |
+| HACS (when installed) | repositories | add a custom repository, download (integrations need a restart afterwards) |
 
 Try: *"Why didn't my bathroom-light automation fire last night?"*, *"Add a card with the living-room temperature to my test dashboard"*, *"Create an automation that notifies me when the front door opens."*
 
@@ -77,6 +80,7 @@ Try: *"Why didn't my bathroom-light automation fire last night?"*, *"Add a card 
 
 - YAML-mode dashboards are read-only.
 - Automations, scripts and scenes are written to `automations.yaml` / `scripts.yaml` / `scenes.yaml`, which need the default `!include` lines in `configuration.yaml`.
+- Apps and HACS repositories are third-party code with full access to your system; only approve ones you asked for. HACS has no official API: the tools use the same websocket commands as the HACS panel and report a clear error if a HACS update changes them.
 - Helpers created through a config flow (template, group, utility meter, …) are not supported yet. See [TODO.md](TODO.md).
 
 ## Privacy

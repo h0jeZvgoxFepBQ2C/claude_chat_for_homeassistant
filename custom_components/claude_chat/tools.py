@@ -2,7 +2,8 @@
 
 Read-only tools return data directly; propose_* tools only stage a
 PendingChange that the user approves in the UI (see apply_pending_change).
-Registry / config-entry / repairs tools live in registry_tools.py.
+Registry / config-entry / repairs tools live in registry_tools.py, Supervisor
+apps in app_tools.py and HACS in hacs_tools.py.
 """
 from __future__ import annotations
 
@@ -30,7 +31,23 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from . import change_summary
+from .app_tools import (
+    APP_KINDS,
+    APP_TOOL_DEFINITIONS,
+    APP_UNDO_TYPES,
+    AppToolsMixin,
+    app_target_key,
+    apps_available,
+)
 from .change_summary import present as _present
+from .hacs_tools import (
+    HACS_KINDS,
+    HACS_TOOL_DEFINITIONS,
+    HACS_UNDO_TYPES,
+    HacsToolsMixin,
+    hacs_available,
+    hacs_target_key,
+)
 from .registry_tools import (
     REGISTRY_KINDS,
     REGISTRY_TOOL_DEFINITIONS,
@@ -80,9 +97,10 @@ def _target_key(change: PendingChange) -> str:
     """
     p = change.payload or {}
     kind = change.kind
-    registry_key = registry_target_key(change)
-    if registry_key is not None:
-        return registry_key
+    for module_key in (registry_target_key, app_target_key, hacs_target_key):
+        key = module_key(change)
+        if key is not None:
+            return key
     if kind == "dashboard_update":
         return f"dashboard:{p.get('url_path', '')}"
     if kind in ("automation_update", "automation_delete"):
@@ -875,7 +893,18 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 TOOL_DEFINITIONS += REGISTRY_TOOL_DEFINITIONS
 
 
-class ToolRegistry(RegistryToolsMixin):
+def tool_definitions(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """All tools for this install: app / HACS tools only when the
+    Supervisor (hassio) / HACS is loaded — no tokens spent otherwise."""
+    tools = [*TOOL_DEFINITIONS]
+    if apps_available(hass):
+        tools += APP_TOOL_DEFINITIONS
+    if hacs_available(hass):
+        tools += HACS_TOOL_DEFINITIONS
+    return tools
+
+
+class ToolRegistry(RegistryToolsMixin, AppToolsMixin, HacsToolsMixin):
     """Dispatches tool calls from Claude to async Python implementations."""
 
     def __init__(self, hass: HomeAssistant, store: SessionStore) -> None:
@@ -2415,6 +2444,12 @@ class ToolRegistry(RegistryToolsMixin):
         if kind in REGISTRY_KINDS:
             return await self._apply_registry_change(change)
 
+        if kind in APP_KINDS:
+            return await self._apply_app_change(change)
+
+        if kind in HACS_KINDS:
+            return await self._apply_hacs_change(change)
+
         if kind == "file_write":
             full = self._resolve_www_path(p["path"])
             if full is None:
@@ -2499,6 +2534,14 @@ class ToolRegistry(RegistryToolsMixin):
                     await self.hass.async_add_executor_job(_write_text_atomic, full, u["content"])
             elif kind in REGISTRY_UNDO_TYPES:
                 error = await self._revert_registry(u)
+                if error:
+                    return error
+            elif kind in APP_UNDO_TYPES:
+                error = await self._revert_app(u)
+                if error:
+                    return error
+            elif kind in HACS_UNDO_TYPES:
+                error = await self._revert_hacs(u)
                 if error:
                     return error
             elif kind == "resource":
