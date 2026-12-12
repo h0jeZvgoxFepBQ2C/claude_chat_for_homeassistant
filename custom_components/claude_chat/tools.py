@@ -6,6 +6,7 @@ Registry / config-entry / repairs tools live in registry_tools.py.
 """
 from __future__ import annotations
 
+import copy
 import difflib
 import json
 import logging
@@ -546,7 +547,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "automations.yaml and automation.reload is called. Requires that "
             "the user's configuration.yaml has `automation: !include "
             "automations.yaml` (the HA default). Build `config` as a dict "
-            "with keys: alias, description, trigger, condition, action, mode."
+            "with keys: alias, description, trigger, condition, action, mode. "
+            "Prefer entity-based triggers, conditions and actions (`state` / "
+            "`numeric_state` triggers with `entity_id`, actions with "
+            "`target: {entity_id: …}`) over `device` triggers/actions with a "
+            "device_id; use device triggers only when no entity exists for "
+            "it (e.g. some remote button events). Keep an existing item's "
+            "device-based parts unless the user asks to change them."
         ),
         "input_schema": {
             "type": "object",
@@ -566,7 +573,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "Propose updating an existing automation by its automation_id "
             "(found via list_automations). Sends the complete new config — "
             "fetch the existing one first so you don't accidentally drop "
-            "fields. Stages for user approval."
+            "fields. Stages for user approval. "
+            "Prefer entity-based triggers, conditions and actions (`state` / "
+            "`numeric_state` triggers with `entity_id`, actions with "
+            "`target: {entity_id: …}`) over `device` triggers/actions with a "
+            "device_id; use device triggers only when no entity exists for "
+            "it (e.g. some remote button events). Keep an existing item's "
+            "device-based parts unless the user asks to change them."
         ),
         "input_schema": {
             "type": "object",
@@ -627,7 +640,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "in configuration.yaml (the HA default). Pick a short snake_case "
             "script_id (becomes entity_id script.<script_id>) and build "
             "`config` as a dict with keys like: alias, description, sequence, "
-            "mode, icon."
+            "mode, icon. "
+            "Prefer entity-based triggers, conditions and actions (`state` / "
+            "`numeric_state` triggers with `entity_id`, actions with "
+            "`target: {entity_id: …}`) over `device` triggers/actions with a "
+            "device_id; use device triggers only when no entity exists for "
+            "it (e.g. some remote button events). Keep an existing item's "
+            "device-based parts unless the user asks to change them."
         ),
         "input_schema": {
             "type": "object",
@@ -645,7 +664,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "Propose replacing an existing script's config by script_id. "
             "Sends the complete new config — fetch the current one with "
             "get_script first so you don't accidentally drop fields. "
-            "Stages for user approval."
+            "Stages for user approval. "
+            "Prefer entity-based triggers, conditions and actions (`state` / "
+            "`numeric_state` triggers with `entity_id`, actions with "
+            "`target: {entity_id: …}`) over `device` triggers/actions with a "
+            "device_id; use device triggers only when no entity exists for "
+            "it (e.g. some remote button events). Keep an existing item's "
+            "device-based parts unless the user asks to change them."
         ),
         "input_schema": {
             "type": "object",
@@ -1168,7 +1193,7 @@ class ToolRegistry(RegistryToolsMixin):
             result.append(
                 {
                     "entity_id": state.entity_id,
-                    "automation_id": state.attributes.get("id"),
+                    "automation_id": _str_or_none(state.attributes.get("id")),
                     "name": state.name,
                     "state": state.state,
                     "area": area_name,
@@ -1180,7 +1205,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_list_automation_traces(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        automation_id = args["automation_id"]
+        automation_id = str(args["automation_id"])
         limit = int(args.get("limit", 10))
         try:
             from homeassistant.components.trace.const import DATA_TRACE
@@ -1215,7 +1240,7 @@ class ToolRegistry(RegistryToolsMixin):
     ) -> dict[str, Any]:
         from homeassistant.components.trace.const import DATA_TRACE
 
-        automation_id = args["automation_id"]
+        automation_id = str(args["automation_id"])
         run_id = args["run_id"]
         all_traces = self.hass.data.get(DATA_TRACE) or {}
         trace = (
@@ -1329,7 +1354,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_get_automation(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        automation_id = args["automation_id"]
+        automation_id = str(args["automation_id"])
         path = self.hass.config.path("automations.yaml")
         automations = await self.hass.async_add_executor_job(
             _read_automations_yaml, path
@@ -1373,7 +1398,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_propose_automation_update(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        automation_id = args["automation_id"]
+        automation_id = str(args["automation_id"])
         new_config = args["config"]
         path = self.hass.config.path("automations.yaml")
         automations = await self.hass.async_add_executor_job(
@@ -1413,7 +1438,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_propose_automation_delete(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        automation_id = args["automation_id"]
+        automation_id = str(args["automation_id"])
         path = self.hass.config.path("automations.yaml")
         automations = await self.hass.async_add_executor_job(
             _read_automations_yaml, path
@@ -1456,7 +1481,7 @@ class ToolRegistry(RegistryToolsMixin):
         stored = {str(sc.get("id")) for sc in await self._read_scenes()}
         result = []
         for state in self.hass.states.async_all("scene"):
-            scene_id = state.attributes.get("id")
+            scene_id = _str_or_none(state.attributes.get("id"))
             result.append(
                 {
                     "entity_id": state.entity_id,
@@ -1754,7 +1779,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_get_script(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        script_id = args["script_id"]
+        script_id = str(args["script_id"])
         scripts = await self._read_scripts()
         if script_id not in scripts:
             return {
@@ -1766,7 +1791,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_propose_script_create(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        script_id = args["script_id"]
+        script_id = str(args["script_id"])
         config = args["config"]
         if not isinstance(config, dict):
             return {"error": "config must be an object"}
@@ -1812,7 +1837,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_propose_script_update(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        script_id = args["script_id"]
+        script_id = str(args["script_id"])
         new_config = args["config"]
         scripts = await self._read_scripts()
         if script_id not in scripts:
@@ -1844,7 +1869,7 @@ class ToolRegistry(RegistryToolsMixin):
     async def _tool_propose_script_delete(
         self, args: dict[str, Any], session_id: str, tool_use_id: str | None = None
     ) -> dict[str, Any]:
-        script_id = args["script_id"]
+        script_id = str(args["script_id"])
         scripts = await self._read_scripts()
         if script_id not in scripts:
             return {"error": f"Script not found: {script_id}"}
@@ -2542,6 +2567,18 @@ class ToolRegistry(RegistryToolsMixin):
             return {"error": f"{domain.capitalize()} no longer exists: {item_id}"}
         if config is None and previous is None:
             return {"ok": True, "previous": None}  # already gone
+        if config is not None and shape == "list":
+            # HA requires `id` to be a string: never let a number through.
+            config = {**config, "id": item_id}
+        if config is not None:
+            invalid = await self._validate_yaml_item(domain, item_id, config)
+            if invalid:
+                return {
+                    "error": (
+                        f"Home Assistant rejected the {domain}: {invalid}. "
+                        "Nothing was changed."
+                    )
+                }
         _yaml_set(data, shape, item_id, config)
         try:
             await self.hass.async_add_executor_job(_write_yaml_atomic, path, data)
@@ -2551,9 +2588,12 @@ class ToolRegistry(RegistryToolsMixin):
             await self.hass.services.async_call(domain, "reload", {}, blocking=True)
         except Exception as err:  # noqa: BLE001
             return {"error": f"Wrote file but reload failed: {err}"}
+        if config is None:
+            return {"ok": True, "previous": previous}
+        state = self._yaml_item_state(domain, item_id)
         # If the item didn't load, the include line is missing from
         # configuration.yaml — surface that instead of pretending success.
-        if config is not None and not self._yaml_item_loaded(domain, item_id):
+        if state is None:
             return {
                 "error": (
                     f"Wrote {filename} but HA didn't load the {domain}. Your "
@@ -2561,14 +2601,73 @@ class ToolRegistry(RegistryToolsMixin):
                     f"`{domain}: !include {filename}`. Add that line and restart HA."
                 )
             }
+        # HA keeps an invalid automation/script as an `unavailable` entity:
+        # saved, but it doesn't work. Put the previous version back.
+        if state.state == "unavailable":
+            reason = self._validation_issue(domain, state.entity_id)
+            _yaml_set(data, shape, item_id, previous)
+            try:
+                await self.hass.async_add_executor_job(_write_yaml_atomic, path, data)
+                await self.hass.services.async_call(domain, "reload", {}, blocking=True)
+                restored = (
+                    "The previous version was restored."
+                    if previous is not None
+                    else "It was removed again."
+                )
+            except Exception as err:  # noqa: BLE001
+                restored = f"Restoring the previous version failed: {err}"
+            detail = f" ({reason})" if reason else " (invalid config?)"
+            return {
+                "error": (
+                    f"Home Assistant rejected the {domain}: it is unavailable "
+                    f"after reload{detail}. {restored}"
+                )
+            }
         return {"ok": True, "previous": previous}
 
-    def _yaml_item_loaded(self, domain: str, item_id: str) -> bool:
+    async def _validate_yaml_item(
+        self, domain: str, item_id: str, config: dict[str, Any]
+    ) -> str | None:
+        """Run HA's own config check (the one its editor uses); error text or None."""
+        try:
+            if domain == "automation":
+                from homeassistant.components.automation.config import (
+                    async_validate_config_item,
+                )
+            elif domain == "script":
+                from homeassistant.components.script.config import (
+                    async_validate_config_item,
+                )
+            else:
+                return None
+        except ImportError:
+            return None
+        try:
+            # deepcopy: the validator rewrites legacy keys (trigger → triggers) in place.
+            await async_validate_config_item(self.hass, item_id, copy.deepcopy(config))
+        except Exception as err:  # noqa: BLE001
+            return str(err) or type(err).__name__
+        return None
+
+    def _yaml_item_state(self, domain: str, item_id: str) -> Any | None:
         if domain == "script":
-            return self.hass.states.get(f"script.{item_id}") is not None
-        return any(
-            str(s.attributes.get("id")) == item_id for s in self.hass.states.async_all(domain)
+            return self.hass.states.get(f"script.{item_id}")
+        return next(
+            (
+                s
+                for s in self.hass.states.async_all(domain)
+                if str(s.attributes.get("id")) == item_id
+            ),
+            None,
         )
+
+    def _validation_issue(self, domain: str, entity_id: str) -> str | None:
+        """The validation error HA filed as a repair for an unavailable item."""
+        prefix = f"{entity_id}_validation_"
+        for (issue_domain, issue_id), issue in ir.async_get(self.hass).issues.items():
+            if issue_domain == domain and issue_id.startswith(prefix):
+                return (issue.translation_placeholders or {}).get("error")
+        return None
 
     def _apply_entity_change(self, change: PendingChange) -> dict[str, Any]:
         entity_id = change.payload["entity_id"]
@@ -2656,6 +2755,26 @@ def _read_yaml_collection(path: str, shape: str) -> list | dict:
         return empty
     if not isinstance(data, list if shape == "list" else dict):
         raise ValueError(f"{os.path.basename(path)} is not a {shape}")
+    return _normalize_ids(data)
+
+
+def _str_or_none(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _normalize_ids(data: list | dict) -> list | dict:
+    """In place: ids as text. `id: 1763923445122` loads as int, HA wants str.
+
+    Applies to list items' `id` and to mapping keys (scripts.yaml), so a file
+    with an unquoted numeric id is repaired the next time it is written.
+    """
+    if isinstance(data, dict):
+        for key in [k for k in data if not isinstance(k, str)]:
+            data[str(key)] = data.pop(key)
+        return data
+    for item in data:
+        if isinstance(item, dict) and item.get("id") is not None:
+            item["id"] = str(item["id"])
     return data
 
 
@@ -2871,27 +2990,11 @@ def _yaml_dump(data: Any) -> str:
 
 
 def _read_automations_yaml(path: str) -> list[dict]:
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8") as f:
-        data = yaml_lib.safe_load(f)
-    if data is None:
-        return []
-    if not isinstance(data, list):
-        raise ValueError("automations.yaml is not a list")
-    return data
+    return _read_yaml_collection(path, "list")
 
 
 def _read_scripts_yaml(path: str) -> dict[str, Any]:
-    if not os.path.exists(path):
-        return {}
-    with open(path, encoding="utf-8") as f:
-        data = yaml_lib.safe_load(f)
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise ValueError("scripts.yaml is not a mapping")
-    return data
+    return _read_yaml_collection(path, "dict")
 
 
 def _write_yaml_atomic(path: str, data: Any) -> None:
