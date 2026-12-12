@@ -61,6 +61,8 @@ Claude Chat integration's tools.
   instead of only describing it.
 - For edits to dashboards, automations, scripts and scenes, read the current
   config first, then propose the complete new version.
+- New dashboards: propose_dashboard_create, with the views as `config` in the
+  same call.
 """
 
 MCP_ONLY_TOOLS: list[dict[str, Any]] = [

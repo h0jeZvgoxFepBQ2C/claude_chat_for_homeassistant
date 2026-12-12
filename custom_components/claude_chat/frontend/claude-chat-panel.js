@@ -2284,6 +2284,8 @@ function payloadHtml(change) {
     text = `${p.action} → ${p.title} (${p.domain})`;
   } else if (change.kind === "repair_ignore") {
     text = `${p.ignore ? "Ignore" : "Un-ignore"}: ${p.domain} / ${p.title || p.issue_id}`;
+  } else if (change.kind === "dashboard_create" && !p.config) {
+    text = `New empty dashboard: /${p.url_path}`;
   } else if (change.kind === "resource_add") {
     text = `${p.res_type}: ${p.url}`;
   } else if (change.kind === "app_repository_add") {
@@ -2490,6 +2492,11 @@ function targetKeyFor(change) {
   switch (change.kind) {
     case "dashboard_update":
       return `dashboard:${p.url_path || ""}`;
+    // Mirrors dashboard_target_key in Python (separate from content updates).
+    case "dashboard_create":
+    case "dashboard_meta_update":
+    case "dashboard_delete":
+      return `dashboard_meta:${p.url_path || ""}`;
     case "automation_update":
     case "automation_delete":
       return `automation:${p.automation_id || ""}`;
@@ -2621,6 +2628,9 @@ function kindTitle(kind) {
 
 function labelForKind(kind) {
   if (kind === "dashboard_update") return "Pending dashboard change";
+  if (kind === "dashboard_create") return "Pending: create dashboard";
+  if (kind === "dashboard_meta_update") return "Pending: update dashboard settings";
+  if (kind === "dashboard_delete") return "Pending: delete dashboard";
   if (kind === "service_call") return "Pending service call";
   if (kind === "automation_create") return "Pending: create automation";
   if (kind === "automation_update") return "Pending: update automation";

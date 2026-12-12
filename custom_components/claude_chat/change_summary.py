@@ -227,3 +227,10 @@ def yaml_diff(old: Any, new: Any) -> str:
             tofile="proposed",
         )
     )
+
+
+def whole_yaml_diff(data: Any, *, added: bool) -> str:
+    """Unified diff showing `data` as entirely added (or removed) YAML."""
+    lines = to_yaml(data).splitlines(keepends=True)
+    old, new = ([], lines) if added else (lines, [])
+    return "".join(difflib.unified_diff(old, new, fromfile="current", tofile="proposed"))

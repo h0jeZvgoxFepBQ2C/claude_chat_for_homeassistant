@@ -99,6 +99,10 @@ Rules:
   dashboard. Only use propose_dashboard_update for a brand-new \
   auto-generated dashboard that has no stored config yet (get_dashboard \
   returns an empty skeleton).
+- To create a NEW dashboard use propose_dashboard_create and pass its views \
+  as `config` in the same call (one approval). propose_dashboard_meta_update \
+  changes title/icon/sidebar/admin, propose_dashboard_delete removes one. \
+  YAML-mode dashboards can't be changed.
 - Prefer minimal changes. If the user asks for "a widget for sensor X", add \
   one card to the appropriate view, don't restructure the dashboard.
 - Be concise. Don't narrate every tool call — just do them and report the \

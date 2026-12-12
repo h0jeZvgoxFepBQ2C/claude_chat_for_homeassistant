@@ -2,7 +2,8 @@
 
 Read-only tools return data directly; propose_* tools only stage a
 PendingChange that the user approves in the UI (see apply_pending_change).
-Registry / config-entry / repairs tools live in registry_tools.py, Supervisor
+Registry / config-entry / repairs tools live in registry_tools.py, dashboard
+create / rename / delete in dashboard_tools.py, Supervisor
 apps in app_tools.py and HACS in hacs_tools.py.
 """
 from __future__ import annotations
@@ -40,6 +41,13 @@ from .app_tools import (
     apps_available,
 )
 from .change_summary import present as _present
+from .dashboard_tools import (
+    DASHBOARD_KINDS,
+    DASHBOARD_TOOL_DEFINITIONS,
+    DASHBOARD_UNDO_TYPES,
+    DashboardToolsMixin,
+    dashboard_target_key,
+)
 from .hacs_tools import (
     HACS_KINDS,
     HACS_TOOL_DEFINITIONS,
@@ -97,7 +105,9 @@ def _target_key(change: PendingChange) -> str:
     """
     p = change.payload or {}
     kind = change.kind
-    for module_key in (registry_target_key, app_target_key, hacs_target_key):
+    for module_key in (
+        registry_target_key, dashboard_target_key, app_target_key, hacs_target_key
+    ):
         key = module_key(change)
         if key is not None:
             return key
@@ -172,10 +182,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "list_dashboards",
         "description": (
-            "List Lovelace dashboards. Each entry has a url_path, title, "
-            "mode, and whether it currently has a stored config. "
-            "If has_stored_config is false the dashboard is auto-generated; "
-            "you can still propose an update — the first save creates it."
+            "List Lovelace dashboards: url_path, title, icon, mode, "
+            "show_in_sidebar, require_admin, and whether it has a stored "
+            "config. If has_stored_config is false the dashboard is "
+            "auto-generated; you can still propose an update — the first save "
+            "creates it. New dashboards: propose_dashboard_create."
         ),
         "input_schema": {"type": "object", "properties": {}},
     },
@@ -890,7 +901,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
-TOOL_DEFINITIONS += REGISTRY_TOOL_DEFINITIONS
+TOOL_DEFINITIONS += DASHBOARD_TOOL_DEFINITIONS + REGISTRY_TOOL_DEFINITIONS
 
 
 def tool_definitions(hass: HomeAssistant) -> list[dict[str, Any]]:
@@ -904,7 +915,9 @@ def tool_definitions(hass: HomeAssistant) -> list[dict[str, Any]]:
     return tools
 
 
-class ToolRegistry(RegistryToolsMixin, AppToolsMixin, HacsToolsMixin):
+class ToolRegistry(
+    RegistryToolsMixin, DashboardToolsMixin, AppToolsMixin, HacsToolsMixin
+):
     """Dispatches tool calls from Claude to async Python implementations."""
 
     def __init__(self, hass: HomeAssistant, store: SessionStore) -> None:
@@ -1030,11 +1043,15 @@ class ToolRegistry(RegistryToolsMixin, AppToolsMixin, HacsToolsMixin):
         result = []
         for url_path, info in dashboards.items():
             stored = await self._has_stored_config(info["store"])
+            meta = getattr(info["store"], "config", None) or {}
             result.append(
                 {
                     "url_path": url_path,
                     "title": info["title"],
+                    "icon": meta.get("icon"),
                     "mode": info["mode"],
+                    "show_in_sidebar": meta.get("show_in_sidebar", True),
+                    "require_admin": meta.get("require_admin", False),
                     "editable": info["mode"] == "storage",
                     "has_stored_config": stored,
                 }
@@ -2444,6 +2461,9 @@ class ToolRegistry(RegistryToolsMixin, AppToolsMixin, HacsToolsMixin):
         if kind in REGISTRY_KINDS:
             return await self._apply_registry_change(change)
 
+        if kind in DASHBOARD_KINDS:
+            return await self._apply_dashboard_change(change)
+
         if kind in APP_KINDS:
             return await self._apply_app_change(change)
 
@@ -2534,6 +2554,10 @@ class ToolRegistry(RegistryToolsMixin, AppToolsMixin, HacsToolsMixin):
                     await self.hass.async_add_executor_job(_write_text_atomic, full, u["content"])
             elif kind in REGISTRY_UNDO_TYPES:
                 error = await self._revert_registry(u)
+                if error:
+                    return error
+            elif kind in DASHBOARD_UNDO_TYPES:
+                error = await self._revert_dashboard(u)
                 if error:
                     return error
             elif kind in APP_UNDO_TYPES:

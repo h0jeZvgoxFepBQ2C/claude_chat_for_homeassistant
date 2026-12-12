@@ -30,7 +30,7 @@ HA's built-in MCP server is made for using your home: control devices, read stat
 | Capability | HA built-in | Claude Chat & Extended MCP |
 |---|:-:|:-:|
 | Control devices, read states, history, logs | ✓ | ✓ |
-| Read & edit dashboards (storage mode) | | ✓ |
+| Read, create & edit dashboards (storage mode) | | ✓ |
 | Read, create & debug automations (incl. traces) | | ✓ |
 | Scripts & scenes | | ✓ |
 | Helpers (incl. zones, persons, timers, schedules) | | ✓ |
@@ -63,7 +63,7 @@ Changes made over MCP are only staged; you approve them in the panel's Changes s
 |---|---|---|
 | Entities & devices | details, state history, orphans | rename, area, labels, disable/hide, Assist exposure; remove stale entities |
 | Areas, floors, labels | list | create, update, delete |
-| Dashboards | config, single views | edit (shown as a diff) |
+| Dashboards | list, config, single views | create (with views), edit (shown as a diff), rename / icon / sidebar, delete |
 | Automations | list, config, traces | create, update, delete |
 | Scripts & scenes | config | create, update, delete |
 | Helpers (incl. zones, persons) | config | create, update, delete |
@@ -78,7 +78,7 @@ Try: *"Why didn't my bathroom-light automation fire last night?"*, *"Add a card 
 
 ## Limitations
 
-- YAML-mode dashboards are read-only.
+- YAML-mode dashboards are read-only. New dashboards need a `url_path` with a hyphen (HA rule).
 - Automations, scripts and scenes are written to `automations.yaml` / `scripts.yaml` / `scenes.yaml`, which need the default `!include` lines in `configuration.yaml`.
 - Apps and HACS repositories are third-party code with full access to your system; only approve ones you asked for. HACS has no official API: the tools use the same websocket commands as the HACS panel and report a clear error if a HACS update changes them.
 - Helpers created through a config flow (template, group, utility meter, …) are not supported yet. See [TODO.md](TODO.md).
