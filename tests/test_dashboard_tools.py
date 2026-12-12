@@ -192,6 +192,9 @@ async def test_create_then_fill_via_mcp_apply_change(hass, fake_anthropic, hass_
 
     staged = await call("propose_dashboard_create", url_path="mcp-dash", title="Von MCP",
                         config=VIEWS, summary="neues Dashboard")
+    # The proposed views reach the MCP client (no JSON diff for a create).
+    pending = (await call("list_pending_changes"))["pending_changes"]
+    assert pending[0]["diff"].startswith("--- current") and "+views:" in pending[0]["diff"]
     applied = await call("apply_change", change_id=staged["pending_change_id"])
     assert applied["ok"] and applied["undo_available"]
     got = await call("get_dashboard", url_path="mcp-dash")

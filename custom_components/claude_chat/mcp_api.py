@@ -283,7 +283,7 @@ def _list_pending(store: Any) -> dict[str, Any]:
                         "change_id": c.id,
                         "kind": c.kind,
                         "summary": c.summary,
-                        "diff": (c.diff or c.payload.get("yaml") or "")[:3000],
+                        "diff": (c.diff or c.diff_yaml or c.payload.get("yaml") or "")[:3000],
                         "chat": s["title"],
                     }
                 )
