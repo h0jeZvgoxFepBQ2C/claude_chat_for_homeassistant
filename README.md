@@ -50,9 +50,9 @@ How this compares to Home Assistant's own interfaces: HA's **built-in MCP server
 | You approve, Claude can't change things on its own | ❌ | ❌ | ✅ |
 | Undo | ❌ | ❌ | ✅ |
 | Change history per chat | ❌ | ❌ | ✅ |
-| **Not (yet) here** | | | |
-| Add integrations & config-flow helpers (template, group …) | ✅ | ✅ | ❌ planned |
-| Blueprints, energy settings, core config | ✅ | ✅ | ❌ |
+| **Already in HA MCP: select both APIs** | | | |
+| Add integrations & config-flow helpers (template, group …) | ✅ | ✅ | ➕ via HA MCP |
+| Blueprints, energy settings, core config | ✅ | ✅ | ➕ via HA MCP |
 
 In short: HA's MCP lets Claude use your home and edit the registry. The HA API can do almost everything, but it's for programs, not for an assistant. This integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
 
@@ -95,7 +95,7 @@ Try: *"Why didn't my bathroom-light automation fire last night?"*, *"Add a card 
 - YAML-mode dashboards are read-only. New dashboards need a `url_path` with a hyphen (HA rule).
 - Automations, scripts and scenes are written to `automations.yaml` / `scripts.yaml` / `scenes.yaml`, which need the default `!include` lines in `configuration.yaml`.
 - Apps and HACS repositories are third-party code with full access to your system; only approve ones you asked for. HACS has no official API: the tools use the same websocket commands as the HACS panel and report a clear error if a HACS update changes them.
-- Helpers created through a config flow (template, group, utility meter, …) are not supported yet. See [TODO.md](TODO.md).
+- Helpers created through a config flow (template, group, utility meter, …), new integrations, blueprints and energy settings aren't duplicated here: over MCP, select HA's built-in *Home Assistant* API alongside this one. The panel chat doesn't have them.
 
 ## Privacy
 

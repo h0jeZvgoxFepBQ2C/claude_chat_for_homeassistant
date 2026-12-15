@@ -2,6 +2,9 @@
 
 ## Config-flow helpers (create/update/delete)
 
+Only relevant for the panel chat: over MCP, HA's built-in *Home Assistant* API
+(2026.12+) already covers config flows, so we don't duplicate it there.
+
 Helpers that HA creates through a config-flow wizard (Settings → Helpers →
 Create helper), as opposed to the `input_*` / counter / timer / schedule
 helpers we already handle through their storage collections.
