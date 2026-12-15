@@ -25,25 +25,25 @@
 
 ## Comparison: HA API, HA MCP, Claude Chat & Extended MCP
 
-How this compares to Home Assistant's own interfaces: the **HA API** (the REST / WebSocket API the HA frontend and apps use) and HA's **built-in MCP server** (since 2026.12 with the *Assist* and *Home Assistant* APIs):
+How this compares to Home Assistant's own interfaces: HA's **built-in MCP server** (since 2026.12 with the *Assist* and *Home Assistant* APIs) and the **HA API** (the REST / WebSocket API the HA frontend and apps use):
 
-| | HA API<br><sub>REST / WebSocket</sub> | HA MCP<br><sub>built-in, 2026.12</sub> | **Claude Chat &<br>Extended MCP** |
+| | HA MCP<br><sub>built-in, 2026.12</sub> | HA API<br><sub>REST / WebSocket</sub> | **Claude Chat &<br>Extended MCP** |
 |---|:-:|:-:|:-:|
 | **Basics: all three** | | | |
 | Control devices, call any action | ✅ | ✅ | ✅ |
 | States, history, logs, automation traces | ✅ | ✅ | ✅ |
 | Entity / device / area / floor / label registry | ✅ | ✅ | ✅ |
 | Reload integrations | ✅ | ✅ | ✅ |
-| Repairs | ✅ | 🟡 read, fix | 🟡 read, ignore |
+| Repairs | 🟡 read, fix | ✅ | 🟡 read, ignore |
 | **Claude changes your configuration** | | | |
-| Usable from Claude (chat panel, claude.ai, Desktop) | ❌ | ✅ | ✅ |
-| Write automations, scripts, scenes | ✅ | ❌ read only | ✅ |
-| Create & edit dashboards | ✅ | ❌ | ✅ |
-| Helpers (toggles, numbers, timers, schedules, zones, persons …) | ✅ | ❌ | ✅ |
-| Disable / enable integrations | ✅ | ❌ | ✅ |
-| Install apps (add-ons), add app repositories | ✅ | ❌ list only | ✅ |
-| HACS: add repositories, download | ✅ | ❌ | ✅ |
-| Lovelace resources | ✅ | ❌ | ✅ |
+| Usable from Claude (chat panel, claude.ai, Desktop) | ✅ | ❌ | ✅ |
+| Write automations, scripts, scenes | ❌ read only | ✅ | ✅ |
+| Create & edit dashboards | ❌ | ✅ | ✅ |
+| Helpers (toggles, numbers, timers, schedules, zones, persons …) | ❌ | ✅ | ✅ |
+| Disable / enable integrations | ❌ | ✅ | ✅ |
+| Install apps (add-ons), add app repositories | ❌ list only | ✅ | ✅ |
+| HACS: add repositories, download | ❌ | ✅ | ✅ |
+| Lovelace resources | ❌ | ✅ | ✅ |
 | `www` files | ❌ | ❌ | ✅ |
 | **Safety: only here** | | | |
 | Every change shown as a diff before it's saved | ❌ | ❌ | ✅ |
@@ -54,7 +54,7 @@ How this compares to Home Assistant's own interfaces: the **HA API** (the REST /
 | Add integrations & config-flow helpers (template, group …) | ✅ | ✅ | ❌ planned |
 | Blueprints, energy settings, core config | ✅ | ✅ | ❌ |
 
-In short: the HA API can do almost everything, but it's for programs, not for an assistant. HA's MCP lets Claude use your home and edit the registry; this integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
+In short: HA's MCP lets Claude use your home and edit the registry. The HA API can do almost everything, but it's for programs, not for an assistant. this integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
 
 **Setup:**
 
