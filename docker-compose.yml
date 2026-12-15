@@ -1,7 +1,7 @@
 services:
   homeassistant:
     container_name: claude_chat_ha_dev
-    image: ghcr.io/home-assistant/home-assistant:stable
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2
     restart: unless-stopped
     volumes:
       - ./dev/config:/config

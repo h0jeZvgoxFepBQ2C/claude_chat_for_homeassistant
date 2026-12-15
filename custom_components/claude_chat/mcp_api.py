@@ -21,6 +21,7 @@ from homeassistant.helpers import llm
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_MCP_ALLOW_APPLY, DOMAIN
+from .ha_llm_tools import async_ha_api_instance, hidden_own_tools, mcp_serves_ha_api
 from .tools import tool_definitions
 
 _LOGGER = logging.getLogger(__name__)
@@ -312,6 +313,18 @@ async def _reject(store: Any, change_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+async def _hidden_for_mcp(hass: HomeAssistant, llm_context: llm.LLMContext) -> set[str]:
+    """Our tools that HA's own API replaces, when mcp_server serves it too —
+    so MCP clients don't see the same thing twice. HA's tools are not added
+    here: mcp_server serves them itself."""
+    if not mcp_serves_ha_api(hass):
+        return set()
+    instance = await async_ha_api_instance(hass, llm_context)
+    if instance is None:
+        return set()
+    return hidden_own_tools({t.name for t in instance.tools})
+
+
 class ClaudeChatLLMAPI(llm.API):
     """All Claude Chat tools for LLM clients — chiefly HA's MCP server."""
 
@@ -324,7 +337,10 @@ class ClaudeChatLLMAPI(llm.API):
                 tools=[],
             )
         runtime = self.hass.data.get(DOMAIN) or {}
-        definitions = [*tool_definitions(self.hass), *MCP_ONLY_TOOLS]
+        definitions = [
+            *tool_definitions(self.hass, await _hidden_for_mcp(self.hass, llm_context)),
+            *MCP_ONLY_TOOLS,
+        ]
         if not _apply_allowed(runtime):
             definitions = [d for d in definitions if d["name"] != "apply_change"]
         tools = [_ClaudeChatTool(d) for d in definitions]

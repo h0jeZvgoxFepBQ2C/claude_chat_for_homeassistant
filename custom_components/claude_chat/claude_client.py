@@ -10,6 +10,7 @@ from typing import Any
 from anthropic import AsyncAnthropic
 
 from .const import DEFAULT_MAX_TOKENS, MAX_TURNS_PER_REQUEST
+from .ha_llm_tools import HAReadTools, hidden_own_tools
 from .media import to_api_content
 from .pricing import usage_from_response
 from .storage import Message
@@ -68,16 +69,21 @@ Rules:
   url "/local/<path>" and res_type "module". You cannot download files \
   from the internet — never invent a /local/ URL for a file that doesn't \
   exist. After a resource is added the user may need a browser refresh.
-- For debugging: list_automation_traces shows recent runs of an automation \
-  (success/failure, trigger, condition results). get_automation_trace shows \
-  the full step-by-step for one run. get_state_history shows when an entity \
-  changed state in the last N hours. When the user asks "why didn't X fire" \
-  or "what happened when Y", start with these. list_repairs shows the open \
+- For debugging: the trace tools (trace__list_traces / trace__get_trace, \
+  or list_automation_traces / get_automation_trace — whichever are \
+  available) show recent runs of an automation (success/failure, trigger, \
+  condition results) and the full step-by-step for one run. \
+  get_state_history shows when an entity changed state in the last N hours. \
+  When the user asks "why didn't X fire" or "what happened when Y", start \
+  with these. list_repairs shows the open \
   Repairs issues (incl. Spook's unknown-entity/area/service findings) — use \
   it when the user asks about repairs, warnings, or broken references, and \
-  then fix them via the normal propose_* tools. get_error_log shows HA's \
-  system log (errors/warnings with tracebacks) — check it when an \
-  integration, device or automation misbehaves.
+  then fix them via the normal propose_* tools. The system log tools \
+  (system_log__get_entries / system_log__get_logs, or get_error_log) show \
+  HA's errors/warnings with tracebacks — check them when an integration, \
+  device or automation misbehaves.
+- Tools with a "<integration>__" prefix come from Home Assistant itself and \
+  are read-only. Changes still go through the propose_* tools.
 - For scenes from scenes.yaml: list_scenes, get_scene, then \
   propose_scene_create / _update / _delete. Updates replace the FULL \
   config — include every entity you want to keep.
@@ -278,11 +284,14 @@ class ClaudeClient:
         model: str | None = None,
         effort: str | None = None,
         on_usage: Callable[[str, dict[str, int]], None] | None = None,
+        user_id: str | None = None,
     ) -> list[Message]:
         """Run a tool-use loop, streaming events to `emit`.
 
         Returns the new messages appended (assistant turns + tool_result turns).
         `on_usage(model, counters)` is called after every API call.
+        `user_id` (the panel user) unlocks HA's own read-only tools
+        (ha_llm_tools) on HA ≥ 2026.12.
         """
         active_model = model or self._default_model
         extra: dict[str, Any] = {}
@@ -308,8 +317,17 @@ class ClaudeClient:
         if hint:
             system_blocks.append({"type": "text", "text": hint})
 
+        # HA's own read-only tools (sorted, so the prefix stays stable) after
+        # ours; ours that they replace are hidden.
+        hass = self._tools.hass
+        ha_tools = await HAReadTools.async_create(
+            hass, user_id, getattr(getattr(hass, "config", None), "language", None)
+        )
         # Mark the last tool definition so the entire tool list is cached.
-        tools_with_cache = tool_definitions(self._tools.hass)
+        tools_with_cache = [
+            *tool_definitions(hass, hidden_own_tools(ha_tools.names)),
+            *ha_tools.definitions,
+        ]
         tools_with_cache[-1] = {**tools_with_cache[-1], "cache_control": {"type": "ephemeral"}}
 
         for turn in range(MAX_TURNS_PER_REQUEST):
@@ -401,12 +419,18 @@ class ClaudeClient:
             tool_uses = [b for b in assistant_blocks if b["type"] == "tool_use"]
             tool_result_blocks: list[dict[str, Any]] = []
             for tool_use in tool_uses:
-                result = await self._tools.call(
-                    tool_use["name"],
-                    tool_use["input"],
-                    session_id,
-                    tool_use["id"],
-                )
+                is_error = False
+                if ha_tools.handles(tool_use["name"]):
+                    result, is_error = await ha_tools.async_call(
+                        tool_use["name"], tool_use["input"]
+                    )
+                else:
+                    result = await self._tools.call(
+                        tool_use["name"],
+                        tool_use["input"],
+                        session_id,
+                        tool_use["id"],
+                    )
                 await emit(
                     {
                         "type": "tool_result",
@@ -415,13 +439,14 @@ class ClaudeClient:
                         "result": result,
                     }
                 )
-                tool_result_blocks.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": tool_use["id"],
-                        "content": _stringify_tool_result(result),
-                    }
-                )
+                result_block: dict[str, Any] = {
+                    "type": "tool_result",
+                    "tool_use_id": tool_use["id"],
+                    "content": _stringify_tool_result(result),
+                }
+                if is_error:
+                    result_block["is_error"] = True
+                tool_result_blocks.append(result_block)
             user_msg = Message(role="user", content=tool_result_blocks)
             new_messages.append(user_msg)
             api_messages.append({"role": "user", "content": tool_result_blocks})

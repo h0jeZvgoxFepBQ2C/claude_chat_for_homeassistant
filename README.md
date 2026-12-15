@@ -62,7 +62,7 @@ In short: HA's MCP lets Claude use your home and edit the registry. The HA API c
 2. In Home Assistant's **Model Context Protocol Server** integration, select **Claude Chat (full access)** (or "All LLM APIs").
 3. In claude.ai or Claude Desktop, add (or reuse) the Home Assistant connector at `https://<your-home-assistant>/api/mcp` and log in with an admin account. The URL must be reachable from the internet, e.g. via Home Assistant Cloud.
 
-Changes made over MCP are only staged; you approve them in the panel's Changes sidebar (MCP changes appear in a chat per day, named after what you're working on or the first change). The option **Let MCP clients apply changes themselves** is off by default, because content Claude reads (files, logs, entity names) could try to talk it into applying something.
+When HA's *Home Assistant* API is served too, this API leaves out its own error-log, trace and service-list tools, so Claude doesn't see them twice. Changes made over MCP are only staged; you approve them in the panel's Changes sidebar (MCP changes appear in a chat per day, named after what you're working on or the first change). The option **Let MCP clients apply changes themselves** is off by default, because content Claude reads (files, logs, entity names) could try to talk it into applying something.
 
 ## Installation
 
@@ -84,6 +84,7 @@ Changes made over MCP are only staged; you approve them in the panel's Changes s
 | Services | list | call a service |
 | Integrations | config entries | reload, disable, enable |
 | Troubleshooting | error log, repairs | ignore a repair |
+| HA's own read tools (HA 2026.12+) | system log, traces, long-term statistics, templates, action search, blueprints, energy settings, core config, system health | — |
 | `www` files, Lovelace resources | list, read | write a file, add a resource |
 | Apps (formerly add-ons; HA OS / Supervised only) | installed apps, store, repositories | add a repository, install; start, stop, restart, update, uninstall |
 | HACS (when installed) | repositories | add a custom repository, download (integrations need a restart afterwards) |
@@ -95,7 +96,7 @@ Try: *"Why didn't my bathroom-light automation fire last night?"*, *"Add a card 
 - YAML-mode dashboards are read-only. New dashboards need a `url_path` with a hyphen (HA rule).
 - Automations, scripts and scenes are written to `automations.yaml` / `scripts.yaml` / `scenes.yaml`, which need the default `!include` lines in `configuration.yaml`.
 - Apps and HACS repositories are third-party code with full access to your system; only approve ones you asked for. HACS has no official API: the tools use the same websocket commands as the HACS panel and report a clear error if a HACS update changes them.
-- Helpers created through a config flow (template, group, utility meter, …), new integrations, blueprints and energy settings aren't duplicated here: over MCP, select HA's built-in *Home Assistant* API alongside this one. The panel chat doesn't have them.
+- Helpers created through a config flow (template, group, utility meter, …), new integrations, blueprints and energy settings aren't duplicated here: over MCP, select HA's built-in *Home Assistant* API alongside this one. The panel chat can read them (on HA 2026.12+ it uses HA's built-in read-only tools — never HA's write tools, so every change still goes through your approval), but not change them.
 
 ## Privacy
 

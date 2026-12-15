@@ -881,7 +881,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Propose calling a Home Assistant service (e.g. light.turn_on, "
             "automation.trigger). Stages a pending change for user approval. "
-            "Use list_services to discover what's available."
+            "Use homeassistant__search_actions (or list_services, whichever "
+            "is available) to discover what's available."
         ),
         "input_schema": {
             "type": "object",
@@ -904,10 +905,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 TOOL_DEFINITIONS += DASHBOARD_TOOL_DEFINITIONS + REGISTRY_TOOL_DEFINITIONS
 
 
-def tool_definitions(hass: HomeAssistant) -> list[dict[str, Any]]:
+def tool_definitions(
+    hass: HomeAssistant, hidden: set[str] | frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
     """All tools for this install: app / HACS tools only when the
-    Supervisor (hassio) / HACS is loaded — no tokens spent otherwise."""
-    tools = [*TOOL_DEFINITIONS]
+    Supervisor (hassio) / HACS is loaded — no tokens spent otherwise.
+    `hidden`: our tools replaced by Home Assistant's own (ha_llm_tools)."""
+    tools = [t for t in TOOL_DEFINITIONS if t["name"] not in hidden]
     if apps_available(hass):
         tools += APP_TOOL_DEFINITIONS
     if hacs_available(hass):

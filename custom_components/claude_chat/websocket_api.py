@@ -343,6 +343,7 @@ async def ws_send_message(
                 model=msg.get("model"),
                 effort=msg.get("effort"),
                 on_usage=on_usage,
+                user_id=connection.user.id if connection.user else None,
             )
             await store.append_messages(session.id, new_messages)
 
