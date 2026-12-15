@@ -29,11 +29,12 @@ How this compares to Home Assistant's own interfaces: the **HA API** (the REST /
 
 | | HA API<br><sub>REST / WebSocket</sub> | HA MCP<br><sub>built-in, 2026.12</sub> | **Claude Chat &<br>Extended MCP** |
 |---|:-:|:-:|:-:|
-| **Safety: only here** | | | |
-| Every change shown as a diff before it's saved | ❌ | ❌ | ✅ |
-| You approve, Claude can't change things on its own | ❌ | ❌ | ✅ |
-| Undo | ❌ | ❌ | ✅ |
-| Change history per chat | ❌ | ❌ | ✅ |
+| **Basics: all three** | | | |
+| Control devices, call any action | ✅ | ✅ | ✅ |
+| States, history, logs, automation traces | ✅ | ✅ | ✅ |
+| Entity / device / area / floor / label registry | ✅ | ✅ | ✅ |
+| Reload integrations | ✅ | ✅ | ✅ |
+| Repairs | ✅ | 🟡 read, fix | 🟡 read, ignore |
 | **Claude changes your configuration** | | | |
 | Usable from Claude (chat panel, claude.ai, Desktop) | ❌ | ✅ | ✅ |
 | Write automations, scripts, scenes | ✅ | ❌ read only | ✅ |
@@ -44,12 +45,11 @@ How this compares to Home Assistant's own interfaces: the **HA API** (the REST /
 | HACS: add repositories, download | ✅ | ❌ | ✅ |
 | Lovelace resources | ✅ | ❌ | ✅ |
 | `www` files | ❌ | ❌ | ✅ |
-| **Same everywhere** | | | |
-| Control devices, call any action | ✅ | ✅ | ✅ |
-| States, history, logs, automation traces | ✅ | ✅ | ✅ |
-| Entity / device / area / floor / label registry | ✅ | ✅ | ✅ |
-| Reload integrations | ✅ | ✅ | ✅ |
-| Repairs | ✅ | 🟡 read, fix | 🟡 read, ignore |
+| **Safety: only here** | | | |
+| Every change shown as a diff before it's saved | ❌ | ❌ | ✅ |
+| You approve, Claude can't change things on its own | ❌ | ❌ | ✅ |
+| Undo | ❌ | ❌ | ✅ |
+| Change history per chat | ❌ | ❌ | ✅ |
 | **Not (yet) here** | | | |
 | Add integrations & config-flow helpers (template, group …) | ✅ | ✅ | ❌ planned |
 | Blueprints, energy settings, core config | ✅ | ✅ | ❌ |
