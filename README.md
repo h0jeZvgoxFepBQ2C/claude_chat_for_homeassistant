@@ -54,7 +54,7 @@ How this compares to Home Assistant's own interfaces: HA's **built-in MCP server
 | Add integrations & config-flow helpers (template, group …) | ✅ | ✅ | ❌ planned |
 | Blueprints, energy settings, core config | ✅ | ✅ | ❌ |
 
-In short: HA's MCP lets Claude use your home and edit the registry. The HA API can do almost everything, but it's for programs, not for an assistant. this integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
+In short: HA's MCP lets Claude use your home and edit the registry. The HA API can do almost everything, but it's for programs, not for an assistant. This integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
 
 **Setup:**
 
