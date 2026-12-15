@@ -27,26 +27,32 @@
 
 How this compares to Home Assistant's own interfaces: the **HA API** (the REST / WebSocket API the HA frontend and apps use) and HA's **built-in MCP server** (since 2026.12 with the *Assist* and *Home Assistant* APIs):
 
-| Capability | HA API<br><sub>REST / WebSocket</sub> | HA MCP<br><sub>built-in, 2026.12</sub> | Claude Chat & Extended MCP |
+| | HA API<br><sub>REST / WebSocket</sub> | HA MCP<br><sub>built-in, 2026.12</sub> | **Claude Chat &<br>Extended MCP** |
 |---|:-:|:-:|:-:|
-| Usable by Claude / AI assistants | – (for programs) | ✓ | ✓ |
-| Control devices, call any action | ✓ | ✓ | ✓ |
-| States, history, logs, traces | ✓ | ✓ | ✓ |
-| Automations, scripts, scenes | read, write | read | read, **write** |
-| Dashboards (storage mode) | read, write | – | read, **write** |
-| Helpers: toggles, numbers, selects, timers, counters, schedules, zones, persons | ✓ | – | ✓ |
-| Entity / device / area / floor / label registry | ✓ | ✓ | ✓ |
-| Integrations: reload | ✓ | ✓ | ✓ |
-| Integrations: disable / enable | ✓ | – | ✓ |
-| Integrations & config-flow helpers (template, group, …): add | ✓ | ✓ | – (planned) |
-| Repairs | read, fix, ignore | read, fix | read, ignore |
-| Blueprints, energy settings, core config | ✓ | ✓ | – |
-| `www` files | – | – | ✓ |
-| Lovelace resources | ✓ | – | ✓ |
-| Apps (add-ons): install, update, repositories | ✓ (Supervisor API) | list, logs | ✓ |
-| HACS repositories: add, download | ✓ (HACS commands) | – | ✓ |
-| How changes are applied | immediately | immediately | **staged as a diff, you approve, Undo** |
-| Change history | – | – | ✓ (in the panel) |
+| **Safety: only here** | | | |
+| Every change shown as a diff before it's saved | ❌ | ❌ | ✅ |
+| You approve, Claude can't change things on its own | ❌ | ❌ | ✅ |
+| Undo | ❌ | ❌ | ✅ |
+| Change history per chat | ❌ | ❌ | ✅ |
+| **Claude changes your configuration** | | | |
+| Usable from Claude (chat panel, claude.ai, Desktop) | ❌ | ✅ | ✅ |
+| Write automations, scripts, scenes | ✅ | ❌ read only | ✅ |
+| Create & edit dashboards | ✅ | ❌ | ✅ |
+| Helpers (toggles, numbers, timers, schedules, zones, persons …) | ✅ | ❌ | ✅ |
+| Disable / enable integrations | ✅ | ❌ | ✅ |
+| Install apps (add-ons), add app repositories | ✅ | ❌ list only | ✅ |
+| HACS: add repositories, download | ✅ | ❌ | ✅ |
+| Lovelace resources | ✅ | ❌ | ✅ |
+| `www` files | ❌ | ❌ | ✅ |
+| **Same everywhere** | | | |
+| Control devices, call any action | ✅ | ✅ | ✅ |
+| States, history, logs, automation traces | ✅ | ✅ | ✅ |
+| Entity / device / area / floor / label registry | ✅ | ✅ | ✅ |
+| Reload integrations | ✅ | ✅ | ✅ |
+| Repairs | ✅ | 🟡 read, fix | 🟡 read, ignore |
+| **Not (yet) here** | | | |
+| Add integrations & config-flow helpers (template, group …) | ✅ | ✅ | ❌ planned |
+| Blueprints, energy settings, core config | ✅ | ✅ | ❌ |
 
 In short: the HA API can do almost everything, but it's for programs, not for an assistant. HA's MCP lets Claude use your home and edit the registry; this integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
 
