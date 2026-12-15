@@ -23,32 +23,32 @@
 
 <img src="screenshots/04_mobile_chat.png" width="300" alt="chat with change chips on a phone"> <img src="screenshots/05_mobile_changes.png" width="300" alt="changes bottom sheet on a phone">
 
-## Extended MCP — what it adds to Home Assistant's built-in MCP server
+## Comparison: HA API, HA MCP, Claude Chat & Extended MCP
 
-Home Assistant's built-in MCP server offers two APIs: **Assist** (control the devices you exposed to Assist) and, since 2026.12, **Home Assistant** (read configs, edit the registry, config flows). This integration adds a third, **Claude Chat (full access)**, that can also *write* your configuration, and every change waits for your approval:
+How this compares to Home Assistant's own interfaces: the **HA API** (the REST / WebSocket API the HA frontend and apps use) and HA's **built-in MCP server** (since 2026.12 with the *Assist* and *Home Assistant* APIs):
 
-| Capability | Assist API<br><sub>built-in</sub> | Home Assistant API<br><sub>built-in, since 2026.12</sub> | Claude Chat (full access)<br><sub>this integration</sub> |
+| Capability | HA API<br><sub>REST / WebSocket</sub> | HA MCP<br><sub>built-in, 2026.12</sub> | Claude Chat & Extended MCP |
 |---|:-:|:-:|:-:|
-| Control exposed devices | ✓ | ✓ | ✓ |
-| Call any action / service | – | ✓ | ✓ |
-| States | exposed entities | ✓ | ✓ |
-| History, logs, traces | – | ✓ | ✓ |
-| Automations, scripts, scenes | – | read | read, **create, edit, delete** |
-| Dashboards (storage mode) | – | – | read, **create, edit, delete** |
-| Helpers: toggles, numbers, selects, timers, counters, schedules, zones, persons | – | – | **create, edit, delete** |
-| Entity / device / area / floor / label registry | – | ✓ | ✓ |
-| Integrations: reload | – | ✓ | ✓ |
-| Integrations: disable / enable | – | – | ✓ |
-| Integrations & config-flow helpers (template, group, …): add | – | ✓ | – (planned) |
-| Repairs | – | read, fix flows | read, ignore |
-| Blueprints, energy settings, core config (location, units) | – | ✓ | – |
-| `www` files & Lovelace resources | – | – | ✓ |
-| Apps (add-ons) | – | list, logs | list, logs, **add repositories, install, update, uninstall** |
-| HACS repositories | – | – | **add, download** |
+| Usable by Claude / AI assistants | – (for programs) | ✓ | ✓ |
+| Control devices, call any action | ✓ | ✓ | ✓ |
+| States, history, logs, traces | ✓ | ✓ | ✓ |
+| Automations, scripts, scenes | read, write | read | read, **write** |
+| Dashboards (storage mode) | read, write | – | read, **write** |
+| Helpers: toggles, numbers, selects, timers, counters, schedules, zones, persons | ✓ | – | ✓ |
+| Entity / device / area / floor / label registry | ✓ | ✓ | ✓ |
+| Integrations: reload | ✓ | ✓ | ✓ |
+| Integrations: disable / enable | ✓ | – | ✓ |
+| Integrations & config-flow helpers (template, group, …): add | ✓ | ✓ | – (planned) |
+| Repairs | read, fix, ignore | read, fix | read, ignore |
+| Blueprints, energy settings, core config | ✓ | ✓ | – |
+| `www` files | – | – | ✓ |
+| Lovelace resources | ✓ | – | ✓ |
+| Apps (add-ons): install, update, repositories | ✓ (Supervisor API) | list, logs | ✓ |
+| HACS repositories: add, download | ✓ (HACS commands) | – | ✓ |
 | How changes are applied | immediately | immediately | **staged as a diff, you approve, Undo** |
-| Change history in the panel | – | – | ✓ |
+| Change history | – | – | ✓ (in the panel) |
 
-The APIs complement each other: in the **Model Context Protocol Server** integration you can select several. Note that the Home Assistant API's write tools (registry, config flows, actions) apply immediately, without the review step.
+In short: the HA API can do almost everything, but it's for programs, not for an assistant. HA's MCP lets Claude use your home and edit the registry; this integration lets Claude **change your configuration**, always with a review step. You can select HA's APIs and this one together in the **Model Context Protocol Server** integration; changes through HA's own MCP tools apply immediately, without the review step.
 
 **Setup:**
 
