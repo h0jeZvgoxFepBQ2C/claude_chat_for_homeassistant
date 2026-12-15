@@ -25,22 +25,27 @@
 
 ## Extended MCP — what it adds to Home Assistant's built-in MCP server
 
-HA's built-in MCP server is made for using your home: control devices, read states and history, check logs. This integration adds a second API, **Claude Chat (full access)**, for changing your setup:
+HA's built-in MCP server offers the **Assist** API (control devices) and, since 2026.12, the **Home Assistant** API (read configs, edit the registry, config flows). This integration adds a third API, **Claude Chat (full access)**, that can also *write* your configuration, and every change waits for your approval:
 
-| Capability | HA built-in | Claude Chat & Extended MCP |
+| Capability | HA built-in (2026.12) | Claude Chat & Extended MCP |
 |---|:-:|:-:|
-| Control devices, read states, history, logs | ✓ | ✓ |
-| Read, create & edit dashboards (storage mode) | | ✓ |
-| Read, create & debug automations (incl. traces) | | ✓ |
-| Scripts & scenes | | ✓ |
-| Helpers (incl. zones, persons, timers, schedules) | | ✓ |
-| Entity / device / area / floor / label registry | | ✓ |
-| Disable or enable integrations | | ✓ |
-| Repairs (read, ignore) | | ✓ |
-| `www` files & Lovelace resources | | ✓ |
-| Install apps (add-ons) and HACS repositories | | ✓ |
-| Review before apply, with Undo | | ✓ |
-| Change history in the panel | | ✓ |
+| Control devices, call any action, states, history, logs | ✓ | ✓ |
+| Automations, scripts, scenes | read, traces | read, traces, **create, edit, delete** |
+| Dashboards (storage mode) | – | read, **create, edit, delete** |
+| Helpers: toggles, numbers, selects, timers, counters, schedules, zones, persons | – | **create, edit, delete** |
+| Entity / device / area / floor / label registry | ✓ | ✓ |
+| Integrations: reload | ✓ | ✓ |
+| Integrations: disable / enable | – | ✓ |
+| Integrations & config-flow helpers (template, group, …): add | ✓ | – (planned) |
+| Repairs | read, fix flows | read, ignore |
+| Blueprints, energy settings, core config (location, units) | ✓ | – |
+| `www` files & Lovelace resources | – | ✓ |
+| Apps (add-ons) | list, logs | list, logs, **add repositories, install, update, uninstall** |
+| HACS repositories | – | **add, download** |
+| How changes are applied | immediately | **staged as a diff, you approve, Undo** |
+| Change history in the panel | – | ✓ |
+
+The APIs complement each other: in the **Model Context Protocol Server** integration you can select several. Note that the built-in API's write tools (registry, config flows, actions) apply immediately, without the review step.
 
 **Setup:**
 
